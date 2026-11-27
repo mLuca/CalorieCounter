@@ -1,0 +1,473 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import i18n from '../i18n';
+import {
+  DEFAULT_PREFERENCES,
+  type FoodPortion,
+  type Language,
+  type Meal,
+  type ThemeMode,
+  type UserPreferences,
+  type UserProfileData,
+} from '../types/models';
+import { lookupFoodByBarcode, type FoodLookupResult } from '../services/foodFinder';
+import { ProfileService, type UnlockedSession } from '../services/profileService';
+import { playSoundEffect, type SoundEffectType } from '../services/sound';
+import {
+  createDefaultStorageAdapter,
+  type StorageAdapter,
+} from '../services/storage/StorageAdapter';
+import { getToday } from '../utils/dates';
+
+export interface AppContextValue {
+  session: UnlockedSession | null;
+  profile: UserProfileData | null;
+  profileCount: number;
+  isInitializing: boolean;
+  today: Date;
+  preAuthLanguage: Language;
+  setPreAuthLanguage: (lang: Language) => void;
+  createProfile: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => void;
+  updatePreferences: (partial: Partial<UserPreferences>) => Promise<void>;
+  upsertMeal: (dateKey: string, meal: Meal) => Promise<void>;
+  deleteMeal: (dateKey: string, mealId: string) => Promise<void>;
+  upsertPortion: (
+    dateKey: string,
+    mealId: string,
+    portion: FoodPortion,
+    fallbackMealName?: string,
+  ) => Promise<void>;
+  deletePortion: (dateKey: string, mealId: string, portionId: string) => Promise<void>;
+  getDraftMealName: (mealId: string) => string | undefined;
+  setDraftMealName: (mealId: string, name: string) => void;
+  clearDraftMealName: (mealId: string) => void;
+  lookupBarcode: (barcode: string) => Promise<FoodLookupResult>;
+  playSound: (effect: SoundEffectType) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export interface AppProviderProps {
+  children: React.ReactNode;
+  storageAdapter?: StorageAdapter;
+  pbkdf2Iterations?: number;
+  todayOverride?: Date;
+  lookupBarcodeOverride?: (barcode: string) => Promise<FoodLookupResult>;
+}
+
+/**
+ * Applies the selected theme (`light`, `dark`, or `system`) to `document.documentElement`.
+ */
+function applyThemeToDocument(theme: ThemeMode): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const prefersDark =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+  const isDark = theme === 'dark' || (theme === 'system' && prefersDark);
+  root.classList.toggle('dark', isDark);
+}
+
+export function AppProvider({
+  children,
+  storageAdapter,
+  pbkdf2Iterations,
+  todayOverride,
+  lookupBarcodeOverride,
+}: AppProviderProps) {
+  const profileService = useMemo(
+    () => new ProfileService(storageAdapter ?? createDefaultStorageAdapter(), pbkdf2Iterations),
+    [storageAdapter, pbkdf2Iterations],
+  );
+
+  const [session, setSession] = useState<UnlockedSession | null>(null);
+  const [profileCount, setProfileCount] = useState(0);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [preAuthLanguage, setPreAuthLanguageState] = useState<Language>(
+    DEFAULT_PREFERENCES.language,
+  );
+
+  // Refs keep sequential persistence atomic so rapid edits never overwrite each other
+  const sessionRef = useRef<UnlockedSession | null>(null);
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const draftMealNamesRef = useRef<Map<string, string>>(new Map());
+
+  const today = useMemo(() => getToday(todayOverride), [todayOverride]);
+
+  const refreshProfileCount = useCallback(async () => {
+    const count = await profileService.getProfileCount();
+    setProfileCount(count);
+  }, [profileService]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const count = await profileService.getProfileCount();
+        if (active) setProfileCount(count);
+      } finally {
+        if (active) setIsInitializing(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [profileService]);
+
+  // Synchronize i18next language with active user's preference or pre-auth language selector
+  const activeLanguage = session?.profile.preferences.language ?? preAuthLanguage;
+  useEffect(() => {
+    if (i18n.language !== activeLanguage) {
+      void i18n.changeLanguage(activeLanguage);
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = activeLanguage;
+    }
+  }, [activeLanguage]);
+
+  // Synchronize light/dark/system theme and react to OS color-scheme changes in system mode
+  const activeTheme = session?.profile.preferences.theme ?? 'system';
+  useEffect(() => {
+    applyThemeToDocument(activeTheme);
+    if (
+      activeTheme !== 'system' ||
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => applyThemeToDocument('system');
+    mediaQuery.addEventListener('change', handler);
+    return () => mediaQuery.removeEventListener('change', handler);
+  }, [activeTheme]);
+
+  const setPreAuthLanguage = useCallback((lang: Language) => {
+    setPreAuthLanguageState(lang);
+  }, []);
+
+  const playSound = useCallback((effect: SoundEffectType) => {
+    const enabled = sessionRef.current?.profile.preferences.soundEnabled ?? true;
+    playSoundEffect(effect, enabled);
+  }, []);
+
+  /**
+   * Applies an immutable transform to the active profile, updates React state immediately
+   * for crisp UI responsiveness, and enqueues an AES-256-GCM re-encryption write.
+   */
+  const mutateProfile = useCallback(
+    (updater: (current: UserProfileData) => UserProfileData): Promise<void> => {
+      const currentSession = sessionRef.current;
+      if (!currentSession) {
+        return Promise.resolve();
+      }
+
+      const nextProfile = updater(currentSession.profile);
+      const optimisticSession: UnlockedSession = {
+        ...currentSession,
+        profile: nextProfile,
+      };
+      sessionRef.current = optimisticSession;
+      setSession(optimisticSession);
+
+      const nextWrite = persistQueueRef.current.then(async () => {
+        const latest = sessionRef.current;
+        if (!latest || latest.profile.id !== currentSession.profile.id) return;
+        const saved = await profileService.saveSession(latest, latest.profile);
+        if (sessionRef.current?.profile.id === saved.profile.id) {
+          sessionRef.current = {
+            ...sessionRef.current,
+            profile: {
+              ...sessionRef.current.profile,
+              updatedAt: saved.profile.updatedAt,
+            },
+          };
+        }
+      });
+
+      persistQueueRef.current = nextWrite.catch(() => {
+        // Keep queue alive even if an individual write fails
+      });
+      return nextWrite;
+    },
+    [profileService],
+  );
+
+  const createProfile = useCallback(
+    async (username: string, password: string) => {
+      const created = await profileService.createProfile(username, password, {
+        language: preAuthLanguage,
+      });
+      sessionRef.current = created;
+      setSession(created);
+      draftMealNamesRef.current.clear();
+      await refreshProfileCount();
+    },
+    [profileService, preAuthLanguage, refreshProfileCount],
+  );
+
+  const login = useCallback(
+    async (username: string, password: string) => {
+      const authenticated = await profileService.authenticate(username, password);
+      sessionRef.current = authenticated;
+      setSession(authenticated);
+      draftMealNamesRef.current.clear();
+      await refreshProfileCount();
+    },
+    [profileService, refreshProfileCount],
+  );
+
+  const logout = useCallback(() => {
+    sessionRef.current = null;
+    setSession(null);
+    draftMealNamesRef.current.clear();
+  }, []);
+
+  const updatePreferences = useCallback(
+    async (partial: Partial<UserPreferences>) => {
+      await mutateProfile((profile) => ({
+        ...profile,
+        preferences: {
+          ...profile.preferences,
+          ...partial,
+        },
+      }));
+    },
+    [mutateProfile],
+  );
+
+  const upsertMeal = useCallback(
+    async (dateKey: string, meal: Meal) => {
+      await mutateProfile((profile) => {
+        const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
+        const existingIndex = existingLog.meals.findIndex((m) => m.id === meal.id);
+
+        // Update in place if editing an existing meal; append to the end when adding a new meal
+        const nextMeals =
+          existingIndex >= 0
+            ? existingLog.meals.map((m, idx) => (idx === existingIndex ? meal : m))
+            : [...existingLog.meals, meal];
+
+        return {
+          ...profile,
+          logs: {
+            ...profile.logs,
+            [dateKey]: {
+              date: dateKey,
+              meals: nextMeals,
+            },
+          },
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const deleteMeal = useCallback(
+    async (dateKey: string, mealId: string) => {
+      await mutateProfile((profile) => {
+        const existingLog = profile.logs[dateKey];
+        if (!existingLog) return profile;
+
+        const nextMeals = existingLog.meals.filter((m) => m.id !== mealId);
+        const nextLogs = { ...profile.logs };
+
+        if (nextMeals.length === 0) {
+          delete nextLogs[dateKey];
+        } else {
+          nextLogs[dateKey] = {
+            date: dateKey,
+            meals: nextMeals,
+          };
+        }
+
+        return {
+          ...profile,
+          logs: nextLogs,
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const upsertPortion = useCallback(
+    async (
+      dateKey: string,
+      mealId: string,
+      portion: FoodPortion,
+      fallbackMealName?: string,
+    ) => {
+      await mutateProfile((profile) => {
+        const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
+        const mealIndex = existingLog.meals.findIndex((m) => m.id === mealId);
+        const now = new Date().toISOString();
+
+        let nextMeals: Meal[];
+        if (mealIndex >= 0) {
+          const targetMeal = existingLog.meals[mealIndex];
+          const portionIndex = targetMeal.portions.findIndex((p) => p.id === portion.id);
+          const nextPortions =
+            portionIndex >= 0
+              ? targetMeal.portions.map((p, idx) => (idx === portionIndex ? portion : p))
+              : [...targetMeal.portions, portion];
+
+          const updatedMeal: Meal = {
+            ...targetMeal,
+            portions: nextPortions,
+            updatedAt: now,
+          };
+          nextMeals = existingLog.meals.map((m, idx) => (idx === mealIndex ? updatedMeal : m));
+        } else {
+          // Meal does not exist yet: create it and append it to the end of the day's meals
+          const resolvedName =
+            draftMealNamesRef.current.get(mealId)?.trim() ||
+            fallbackMealName?.trim() ||
+            i18n.t('meal.defaultName', { index: existingLog.meals.length + 1 });
+
+          const newMeal: Meal = {
+            id: mealId,
+            name: resolvedName,
+            portions: [portion],
+            createdAt: now,
+            updatedAt: now,
+          };
+          nextMeals = [...existingLog.meals, newMeal];
+        }
+
+        return {
+          ...profile,
+          logs: {
+            ...profile.logs,
+            [dateKey]: {
+              date: dateKey,
+              meals: nextMeals,
+            },
+          },
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const deletePortion = useCallback(
+    async (dateKey: string, mealId: string, portionId: string) => {
+      await mutateProfile((profile) => {
+        const existingLog = profile.logs[dateKey];
+        if (!existingLog) return profile;
+
+        const now = new Date().toISOString();
+        const nextMeals = existingLog.meals.map((meal) => {
+          if (meal.id !== mealId) return meal;
+          return {
+            ...meal,
+            portions: meal.portions.filter((p) => p.id !== portionId),
+            updatedAt: now,
+          };
+        });
+
+        return {
+          ...profile,
+          logs: {
+            ...profile.logs,
+            [dateKey]: {
+              date: dateKey,
+              meals: nextMeals,
+            },
+          },
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const getDraftMealName = useCallback(
+    (mealId: string) => draftMealNamesRef.current.get(mealId),
+    [],
+  );
+
+  const setDraftMealName = useCallback((mealId: string, name: string) => {
+    draftMealNamesRef.current.set(mealId, name);
+  }, []);
+
+  const clearDraftMealName = useCallback((mealId: string) => {
+    draftMealNamesRef.current.delete(mealId);
+  }, []);
+
+  const lookupBarcode = useCallback(
+    (barcode: string) => {
+      if (lookupBarcodeOverride) {
+        return lookupBarcodeOverride(barcode);
+      }
+      return lookupFoodByBarcode(barcode);
+    },
+    [lookupBarcodeOverride],
+  );
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      session,
+      profile: session?.profile ?? null,
+      profileCount,
+      isInitializing,
+      today,
+      preAuthLanguage,
+      setPreAuthLanguage,
+      createProfile,
+      login,
+      logout,
+      updatePreferences,
+      upsertMeal,
+      deleteMeal,
+      upsertPortion,
+      deletePortion,
+      getDraftMealName,
+      setDraftMealName,
+      clearDraftMealName,
+      lookupBarcode,
+      playSound,
+    }),
+    [
+      session,
+      profileCount,
+      isInitializing,
+      today,
+      preAuthLanguage,
+      setPreAuthLanguage,
+      createProfile,
+      login,
+      logout,
+      updatePreferences,
+      upsertMeal,
+      deleteMeal,
+      upsertPortion,
+      deletePortion,
+      getDraftMealName,
+      setDraftMealName,
+      clearDraftMealName,
+      lookupBarcode,
+      playSound,
+    ],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useApp must be used inside AppProvider');
+  }
+  return ctx;
+}

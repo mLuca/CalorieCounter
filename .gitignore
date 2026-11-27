@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.*
+coverage
+*.tsbuildinfo
+android/.gradle
+android/app/build
+android/build
+android/local.properties
+.DS_Store
+Thumbs.db

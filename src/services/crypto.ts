@@ -1,0 +1,199 @@
+import type { UserProfileData } from '../types/models';
+
+/**
+ * Industry-standard Web Crypto API primitives (PBKDF2-SHA256 + AES-256-GCM).
+ * Works natively in modern browsers, Android WebView (Capacitor HTTPS scheme),
+ * and Node/Vitest without custom crypto implementations.
+ */
+
+export const DEFAULT_PBKDF2_ITERATIONS = 150_000;
+const SALT_BYTE_LENGTH = 16;
+const IV_BYTE_LENGTH = 12;
+
+export class InvalidCredentialsError extends Error {
+  constructor(message = 'Invalid username or password') {
+    super(message);
+    this.name = 'InvalidCredentialsError';
+  }
+}
+
+export function normalizeUsername(username: string): string {
+  return username.trim().toLowerCase();
+}
+
+function getCrypto(): Crypto {
+  if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
+    throw new Error('Web Crypto API is unavailable in this environment.');
+  }
+  return globalThis.crypto;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function generateRandomBase64(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  getCrypto().getRandomValues(bytes);
+  return bytesToBase64(bytes);
+}
+
+/**
+ * Generates a cryptographically strong UUID for profiles, meals, and food portions.
+ */
+export function generateId(): string {
+  const cryptoApi = getCrypto();
+  if (typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+  // Fallback RFC4122 v4 formatting if randomUUID is missing in older WebViews
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Hashes a normalized username with a per-record random salt using PBKDF2-SHA256.
+ * This allows us to look up a user record and detect duplicate usernames during
+ * registration without ever storing usernames in plaintext.
+ */
+export async function hashUsername(
+  username: string,
+  saltBase64?: string,
+  iterations = DEFAULT_PBKDF2_ITERATIONS,
+): Promise<{ hash: string; salt: string }> {
+  const cryptoApi = getCrypto();
+  const salt = saltBase64 ?? generateRandomBase64(SALT_BYTE_LENGTH);
+  const normalized = normalizeUsername(username);
+  const encoder = new TextEncoder();
+
+  const baseKey = await cryptoApi.subtle.importKey(
+    'raw',
+    encoder.encode(normalized),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+
+  const derivedBits = await cryptoApi.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: base64ToBytes(salt) as BufferSource,
+      iterations,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+
+  return {
+    hash: bytesToBase64(new Uint8Array(derivedBits)),
+    salt,
+  };
+}
+
+/**
+ * Derives a non-extractable AES-256-GCM key from the user's password and per-profile salt.
+ * Because AES-GCM is authenticated encryption, decrypting with the wrong password
+ * automatically fails integrity verification without storing any separate password hash.
+ */
+export async function deriveEncryptionKey(
+  password: string,
+  saltBase64: string,
+  iterations = DEFAULT_PBKDF2_ITERATIONS,
+): Promise<CryptoKey> {
+  const cryptoApi = getCrypto();
+  const encoder = new TextEncoder();
+
+  const passwordKey = await cryptoApi.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+
+  return cryptoApi.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: base64ToBytes(saltBase64) as BufferSource,
+      iterations,
+      hash: 'SHA-256',
+    },
+    passwordKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+/**
+ * Encrypts the entire user profile (username, preferences, meal history) with a fresh
+ * 96-bit random IV. A fresh IV on every write is mandatory for AES-GCM security.
+ */
+export async function encryptProfileData(
+  data: UserProfileData,
+  key: CryptoKey,
+): Promise<{ iv: string; ciphertext: string }> {
+  const cryptoApi = getCrypto();
+  const ivBytes = new Uint8Array(IV_BYTE_LENGTH);
+  cryptoApi.getRandomValues(ivBytes);
+
+  const encoded = new TextEncoder().encode(JSON.stringify(data));
+  const encryptedBuffer = await cryptoApi.subtle.encrypt(
+    { name: 'AES-GCM', iv: ivBytes as BufferSource },
+    key,
+    encoded,
+  );
+
+  return {
+    iv: bytesToBase64(ivBytes),
+    ciphertext: bytesToBase64(new Uint8Array(encryptedBuffer)),
+  };
+}
+
+/**
+ * Decrypts an AES-256-GCM encrypted profile payload.
+ * Throws `InvalidCredentialsError` if the password-derived key does not match the auth tag.
+ */
+export async function decryptProfileData(
+  ciphertextBase64: string,
+  ivBase64: string,
+  key: CryptoKey,
+): Promise<UserProfileData> {
+  const cryptoApi = getCrypto();
+  try {
+    const decryptedBuffer = await cryptoApi.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: base64ToBytes(ivBase64) as BufferSource,
+      },
+      key,
+      base64ToBytes(ciphertextBase64) as BufferSource,
+    );
+    const json = new TextDecoder().decode(decryptedBuffer);
+    return JSON.parse(json) as UserProfileData;
+  } catch {
+    throw new InvalidCredentialsError();
+  }
+}
+
+export function createSalt(): string {
+  return generateRandomBase64(SALT_BYTE_LENGTH);
+}

@@ -1,0 +1,87 @@
+# Architecture & Design Decisions
+
+This document catalogues the key architectural choices, security guarantees, data flow, and extensibility boundaries of **CalorieCounter**.
+
+## 1. Platform Strategy (Web + Android from a Single Codebase)
+
+- **Stack**: React 19 + TypeScript + Vite + Tailwind CSS + Capacitor 7 + PWA (`vite-plugin-pwa`).
+- **Why**:
+  - Runs natively as a responsive Progressive Web App (PWA) in desktop and mobile browsers.
+  - Packages directly into a native Android app via `@capacitor/android` (`npm run cap:sync`) with `androidScheme: 'https'`, ensuring Web Crypto API (`crypto.subtle`) and camera APIs (`navigator.mediaDevices.getUserMedia`) behave consistently in Android WebView.
+- **Barcode Scanning**: Uses the industry-standard `html5-qrcode` library configured for EAN-13, EAN-8, UPC-A, UPC-E, and Code 128, with an automatic manual barcode input fallback when camera access is unavailable or denied.
+
+## 2. Encrypted Local-First Storage & Future Web Database Migration
+
+### Encryption-at-Rest Model (`src/services/crypto.ts`, `src/services/profileService.ts`)
+
+Every piece of user-specific data—username, preferences, calorie limit, language, theme, sound preference, and full daily meal history—is encrypted before reaching persistence:
+
+1. **Key Derivation**: `PBKDF2-SHA256` (150,000 iterations, 16-byte random per-profile `keySalt`) derives a non-extractable 256-bit `AES-GCM` `CryptoKey` directly from the user's password via the standard **Web Crypto API**.
+2. **Authenticated Encryption**: The serialized `UserProfileData` JSON payload is encrypted with `AES-256-GCM` using a **fresh 96-bit random IV** generated on every save. Because AES-GCM is authenticated (AEAD), authenticating with the wrong password or tampering with stored ciphertext fails tag verification automatically—no password hash is ever stored outside the encrypted payload.
+3. **Zero Plaintext Usernames**: To support multi-user profile lookup and duplicate-username checks without leaking usernames in plaintext, each record stores a separately salted `PBKDF2-SHA256` digest of the normalized username (`usernameSalt` + `usernameHash`).
+4. **In-Memory Session Only**: The decrypted profile and non-extractable `CryptoKey` live exclusively in memory (`AppContext`) while signed in and are cleared on sign-out/lock or user switch.
+
+### Swappable Storage Adapter (`src/services/storage/StorageAdapter.ts`)
+
+Persistence is isolated behind a minimal async interface:
+
+```ts
+export interface StorageAdapter {
+  listProfiles(): Promise<EncryptedProfileRecord[]>;
+  getProfile(id: string): Promise<EncryptedProfileRecord | null>;
+  saveProfile(record: EncryptedProfileRecord): Promise<void>;
+  deleteProfile(id: string): Promise<void>;
+  countProfiles(): Promise<number>;
+}
+```
+
+- **Current Default**: `IndexedDbStorageAdapter` backed by `idb` (browser & Android WebView IndexedDB), avoiding `localStorage`'s 5 MB quota and supporting large multi-year histories.
+- **Test Adapter**: `MemoryStorageAdapter` for fast, deterministic unit and UI tests.
+- **Future Remote Database Migration**: Because every method is asynchronous and exclusively reads/writes opaque `EncryptedProfileRecord` envelopes (with `id` and `updatedAt`), switching to a web database (REST API, PostgreSQL/Supabase, Firebase, etc.) only requires implementing `StorageAdapter` and returning it from `createDefaultStorageAdapter()`—automatically providing end-to-end encrypted cloud storage with zero UI changes.
+
+## 3. Open Data Food Finder (`src/services/foodFinder.ts`)
+
+- Targets German consumers first by querying the **Open Food Facts Germany** REST API (`https://de.openfoodfacts.org/api/v2/product/{barcode}.json`), with automatic fallback to `https://world.openfoodfacts.org/api/v2/product/{barcode}.json`.
+- Prioritizes German product names (`product_name_de` → `product_name` → `generic_name_de` → `generic_name`).
+- Normalizes nutrients to per-`100g` values (`energy-kcal_100g`, `carbohydrates_100g`, `proteins_100g`, `fat_100g`), including automatic `kJ → kcal` conversion (`÷ 4.184`) when labels only list kilojoules.
+
+## 4. Nutrition Domain & Unit Conversions (`src/services/nutrition.ts`)
+
+- Reference units supported on `food-portion-page`:
+  - `100g` (preselected default; user enters grams, scaled by `amount / 100`)
+  - `cup` / `Tasse` (user enters cup count, scaled by `amount`, conversion equivalent `240g`)
+  - `tbsp` / `Esslöffel` (user enters tablespoon count, scaled by `amount`, conversion equivalent `15g`)
+- Switching the reference unit converts existing per-unit values proportionally so scanned Open Food Facts items adapt smoothly while keeping all nutrient fields directly editable.
+
+## 5. Routing, Auto-Save & State Management (`src/context/AppContext.tsx`, `src/App.tsx`)
+
+| Route | Page | Purpose |
+|---|---|---|
+| `/auth` | `AuthPage` | Welcome onboarding (when 0 profiles exist) or sign-in |
+| `/switch-user` | `AuthPage` (`switchMode`) | Password-protected switching to another profile or creating a new one |
+| `/day/:dateKey` | `DailyTrackingPage` | Daily calorie & macro breakdown, day navigation (clamped to today), meal list |
+| `/day/:dateKey/meal/:mealId` | `AddMealPage` | Create or edit meal, scan barcode, add manual food portion |
+| `/day/:dateKey/meal/:mealId/portion/:portionId` | `FoodPortionPage` | Configure food name, unit, amount, and nutrients; auto-saves on leave; delete with confirmation |
+| `/calendar` | `CalendarPage` | Monthly visual overview (green/red/unmarked), year dropdown, no future navigation |
+| `/settings` | `SettingsPage` | Calorie limit, DE/EN language, Light/Dark/System theme, sound effects toggle |
+
+- **Sequential Encrypted Writes**: `AppContext` serializes profile re-encryption writes through an internal promise queue (`persistQueueRef`) while applying optimistic in-memory updates immediately so rapid edits never race or drop data.
+- **Auto-Save on Leave (`FoodPortionPage`)**: Tracks dirty/deleted flags via refs and flushes an idempotent `upsertPortion` on both explicit Back navigation and route unmount cleanup, while trashbin deletion cancels auto-save after user confirmation.
+
+## 6. Localization, Theming & Audio
+
+- **i18n**: `i18next` + `react-i18next` with German (`de`, default) and English (`en`) resource modules plus matching `date-fns` locales (`de`, `enUS`).
+- **Theming**: Tailwind CSS v4 class-based dark mode controlled by `light`, `dark`, or `system` (`prefers-color-scheme` media listener).
+- **Sound Effects**: Lightweight Web Audio API synthesizer (`src/services/sound.ts`) requiring zero bundled audio binaries and strictly gated by the `soundEnabled` user preference.
+
+## 7. Testing Strategy
+
+- **Runner**: Vitest + jsdom + React Testing Library + `@testing-library/user-event`.
+- **Coverage**:
+  - Cryptographic primitives (AES-GCM, IV rotation, wrong password rejection, no plaintext leakage)
+  - Encrypted multi-user profile service & storage isolation
+  - Nutrition math, unit conversions, and calendar day status
+  - Open Food Facts lookup, DE → World fallback, kJ → kcal conversion, error handling
+  - Date formatting, future-date/month/year clamping, Monday-first calendar grid
+  - Sound service toggle gating
+  - End-to-end UI feature tests covering onboarding, barcode scan → portion auto-save, meal CRUD with delete confirmations, preferences, calendar navigation, and password-protected user switching.

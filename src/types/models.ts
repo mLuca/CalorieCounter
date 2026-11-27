@@ -1,0 +1,108 @@
+/**
+ * Core domain types for CalorieCounter.
+ *
+ * Notice the strict separation between `UserProfileData` (plaintext in-memory model
+ * while a user session is unlocked) and `EncryptedProfileRecord` (the only shape ever
+ * handed to a `StorageAdapter` for local or remote persistence).
+ */
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export type Language = 'de' | 'en';
+
+export type WeightUnit = '100g' | 'cup' | 'tbsp';
+
+export interface UserPreferences {
+  /** Target daily calorie intake in kcal */
+  dailyCalorieLimit: number;
+  /** UI language (German or English) */
+  language: Language;
+  /** Color theme preference */
+  theme: ThemeMode;
+  /** Toggle synthesized UI feedback sounds */
+  soundEnabled: boolean;
+}
+
+export interface NutrientProfile {
+  /** Energy in kilocalories (kcal) */
+  calories: number;
+  /** Carbohydrates in grams */
+  carbs: number;
+  /** Protein in grams */
+  proteins: number;
+  /** Fat in grams */
+  fats: number;
+}
+
+export interface FoodPortion {
+  id: string;
+  name: string;
+  /** Optional EAN/UPC barcode when identified via Open Food Facts */
+  barcode?: string;
+  /** Optional brand name from Open Food Facts */
+  brand?: string;
+  /** Reference unit for `nutrientsPerUnit`: 100g, 1 cup, or 1 table spoon */
+  unit: WeightUnit;
+  /**
+   * Consumed quantity:
+   * - when `unit === '100g'`, measured in grams (e.g. 150 means 150g = 1.5 × 100g)
+   * - when `unit === 'cup'`, measured in cups (e.g. 1.5 means 1.5 cups)
+   * - when `unit === 'tbsp'`, measured in tablespoons (e.g. 2 means 2 tbsp)
+   */
+  amount: number;
+  /** Nutritional values per 1 reference unit (per 100g, per 1 cup, or per 1 tbsp) */
+  nutrientsPerUnit: NutrientProfile;
+}
+
+export interface Meal {
+  id: string;
+  name: string;
+  portions: FoodPortion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyLog {
+  /** ISO calendar date key in YYYY-MM-DD local format */
+  date: string;
+  meals: Meal[];
+}
+
+export interface UserProfileData {
+  schemaVersion: 1;
+  id: string;
+  username: string;
+  preferences: UserPreferences;
+  /** Daily logs keyed by YYYY-MM-DD */
+  logs: Record<string, DailyLog>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Encrypted envelope persisted by `StorageAdapter`.
+ * Contains zero plaintext user data (no username, preferences, history, or password).
+ */
+export interface EncryptedProfileRecord {
+  id: string;
+  /** Base64 16-byte random salt used to hash the normalized username for lookup */
+  usernameSalt: string;
+  /** Base64 PBKDF2-SHA256 hash of normalized username (prevents plaintext leakage) */
+  usernameHash: string;
+  /** Base64 16-byte random salt used to derive the AES-256-GCM encryption key */
+  keySalt: string;
+  /** Base64 12-byte random IV regenerated on every single save */
+  iv: string;
+  /** PBKDF2 iteration count stored alongside ciphertext for forward-compatible upgrades */
+  iterations: number;
+  /** Base64 AES-256-GCM ciphertext + auth tag of JSON-encoded `UserProfileData` */
+  ciphertext: string;
+  updatedAt: string;
+}
+
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  dailyCalorieLimit: 2000,
+  language: 'de',
+  theme: 'system',
+  soundEnabled: true,
+};

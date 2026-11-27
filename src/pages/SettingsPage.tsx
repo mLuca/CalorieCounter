@@ -1,0 +1,245 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  LogOut,
+  Monitor,
+  Moon,
+  Sun,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { PageShell } from '../components/PageShell';
+import { useApp } from '../context/AppContext';
+import type { Language, ThemeMode } from '../types/models';
+import { toDateKey } from '../utils/dates';
+
+/**
+ * Preferences Page (`settings`).
+ *
+ * Allows configuring:
+ * - Daily calorie limit
+ * - Language (German / English)
+ * - Theme (Light / Dark / System)
+ * - Sound effects on/off
+ * Plus switching user profiles or locking the active encrypted session.
+ */
+export function SettingsPage() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { profile, today, updatePreferences, logout, playSound } = useApp();
+
+  const [limitInput, setLimitInput] = useState<string>(() =>
+    String(profile?.preferences.dailyCalorieLimit ?? 2000),
+  );
+
+  if (!profile) return null;
+
+  const { language, theme, soundEnabled } = profile.preferences;
+
+  const handleLimitChange = (raw: string) => {
+    setLimitInput(raw);
+    const parsed = Math.round(Number(raw));
+    if (Number.isFinite(parsed) && parsed >= 100 && parsed <= 20000) {
+      void updatePreferences({ dailyCalorieLimit: parsed });
+    }
+  };
+
+  const handleLanguageChange = (nextLang: Language) => {
+    playSound('click');
+    void updatePreferences({ language: nextLang });
+  };
+
+  const handleThemeChange = (nextTheme: ThemeMode) => {
+    playSound('click');
+    void updatePreferences({ theme: nextTheme });
+  };
+
+  const handleSoundToggle = () => {
+    const next = !soundEnabled;
+    void updatePreferences({ soundEnabled: next });
+    if (next) {
+      playSound('click');
+    }
+  };
+
+  const handleLock = () => {
+    logout();
+    navigate('/auth', { replace: true });
+  };
+
+  const themeOptions: Array<{ value: ThemeMode; label: string; icon: typeof Sun }> = [
+    { value: 'light', label: t('settings.themeLight'), icon: Sun },
+    { value: 'dark', label: t('settings.themeDark'), icon: Moon },
+    { value: 'system', label: t('settings.themeSystem'), icon: Monitor },
+  ];
+
+  return (
+    <PageShell
+      title={t('settings.title')}
+      onBack={() => {
+        playSound('click');
+        navigate(`/day/${toDateKey(today)}`);
+      }}
+    >
+      <div className="space-y-4">
+        {/* Active profile & user switching */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t('settings.profileSection')}
+          </h2>
+          <p className="mt-1.5 text-base font-semibold text-slate-900 dark:text-white">
+            {t('settings.signedInAs', { username: profile.username })}
+          </p>
+
+          <div className="mt-4 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                navigate('/switch-user');
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Users className="h-4 w-4" />
+              {t('settings.switchUserButton')}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLock}
+              className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
+            >
+              <LogOut className="h-4 w-4" />
+              {t('settings.lockButton')}
+            </button>
+          </div>
+        </section>
+
+        {/* Daily calorie limit */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <label
+            htmlFor="daily-calorie-limit"
+            className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
+          >
+            {t('settings.dailyLimitLabel')}
+          </label>
+          <input
+            id="daily-calorie-limit"
+            type="number"
+            min="100"
+            max="20000"
+            step="50"
+            value={limitInput}
+            onChange={(e) => handleLimitChange(e.target.value)}
+            className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          />
+        </section>
+
+        {/* Language */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
+            {t('settings.languageLabel')}
+          </span>
+          <div
+            className="mt-2.5 grid grid-cols-2 gap-2"
+            role="radiogroup"
+            aria-label={t('settings.languageLabel')}
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={language === 'de'}
+              onClick={() => handleLanguageChange('de')}
+              className={`rounded-xl border py-2.5 text-sm font-medium transition ${
+                language === 'de'
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                  : 'border-slate-200 text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {t('settings.languageDe')}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={language === 'en'}
+              onClick={() => handleLanguageChange('en')}
+              className={`rounded-xl border py-2.5 text-sm font-medium transition ${
+                language === 'en'
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                  : 'border-slate-200 text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {t('settings.languageEn')}
+            </button>
+          </div>
+        </section>
+
+        {/* Theme */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
+            {t('settings.themeLabel')}
+          </span>
+          <div
+            className="mt-2.5 grid grid-cols-3 gap-2"
+            role="radiogroup"
+            aria-label={t('settings.themeLabel')}
+          >
+            {themeOptions.map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={theme === value}
+                onClick={() => handleThemeChange(value)}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-medium transition ${
+                  theme === value
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                    : 'border-slate-200 text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Sound effects */}
+        <section className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 text-emerald-600 dark:text-emerald-400">
+              {soundEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                {t('settings.soundLabel')}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {t('settings.soundDescription')}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={soundEnabled}
+            aria-label={t('settings.soundLabel')}
+            onClick={handleSoundToggle}
+            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition ${
+              soundEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition ${
+                soundEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </section>
+      </div>
+    </PageShell>
+  );
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CalorieCounter</string>
+    <string name="title_activity_main">CalorieCounter</string>
+    <string name="package_name">de.caloriecounter.app</string>
+    <string name="custom_url_scheme">de.caloriecounter.app</string>
+</resources>
