@@ -10,6 +10,7 @@ import React, {
 import i18n from '../i18n';
 import {
   DEFAULT_PREFERENCES,
+  type CachedFoodItem,
   type FoodPortion,
   type Language,
   type Meal,
@@ -17,6 +18,10 @@ import {
   type UserPreferences,
   type UserProfileData,
 } from '../types/models';
+import {
+  getEffectiveFoodCache,
+  upsertFoodCacheFromPortion,
+} from '../services/foodCache';
 import {
   createDefaultAppNavigationService,
   type AppNavigationService,
@@ -86,6 +91,7 @@ export interface AppContextValue {
   setDraftMealName: (mealId: string, name: string) => void;
   clearDraftMealName: (mealId: string) => void;
   lookupBarcode: (barcode: string) => Promise<FoodLookupResult>;
+  cachedFoods: CachedFoodItem[];
   playSound: (effect: SoundEffectType) => void;
   registerBackHandler: (handlerRef: React.MutableRefObject<() => void>) => () => void;
 }
@@ -531,8 +537,18 @@ export function AppProvider({
             ? existingLog.meals.map((m, idx) => (idx === existingIndex ? meal : m))
             : [...existingLog.meals, meal];
 
+        let nextFoodCache = getEffectiveFoodCache(profile);
+        for (const p of meal.portions) {
+          nextFoodCache = upsertFoodCacheFromPortion(
+            nextFoodCache,
+            p,
+            meal.updatedAt || meal.createdAt,
+          );
+        }
+
         return {
           ...profile,
+          foodCache: nextFoodCache,
           logs: {
             ...profile.logs,
             [dateKey]: {
@@ -617,8 +633,15 @@ export function AppProvider({
           nextMeals = [...existingLog.meals, newMeal];
         }
 
+        const nextFoodCache = upsertFoodCacheFromPortion(
+          getEffectiveFoodCache(profile),
+          portion,
+          now,
+        );
+
         return {
           ...profile,
+          foodCache: nextFoodCache,
           logs: {
             ...profile.logs,
             [dateKey]: {
@@ -684,6 +707,11 @@ export function AppProvider({
       return lookupFoodByBarcode(barcode);
     },
     [lookupBarcodeOverride],
+  );
+
+  const cachedFoods = useMemo(
+    () => (session?.profile ? getEffectiveFoodCache(session.profile) : []),
+    [session?.profile],
   );
 
   const registerBackHandler = useCallback(
@@ -810,6 +838,7 @@ export function AppProvider({
       setDraftMealName,
       clearDraftMealName,
       lookupBarcode,
+      cachedFoods,
       playSound,
       registerBackHandler,
     }),
@@ -844,6 +873,7 @@ export function AppProvider({
       setDraftMealName,
       clearDraftMealName,
       lookupBarcode,
+      cachedFoods,
       playSound,
       registerBackHandler,
     ],

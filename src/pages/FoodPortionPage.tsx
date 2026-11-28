@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Trash2 } from 'lucide-react';
+import { Loader2, PenLine, ScanBarcode, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
+import { searchCachedFoods } from '../services/foodCache';
 import type { FoodLookupResult } from '../services/foodFinder';
 import {
   calculatePortionTotals,
   convertNutrientsBetweenUnits,
   getDefaultAmountForUnit,
 } from '../services/nutrition';
-import type { FoodPortion, WeightUnit } from '../types/models';
+import type { CachedFoodItem, FoodPortion, WeightUnit } from '../types/models';
 import { parseSafeDateKey, toDateKey } from '../utils/dates';
 
 interface PortionLocationState {
@@ -33,8 +34,11 @@ function parseDecimalInput(raw: string): number {
  *
  * - Preconfigures from Open Food Facts (`location.state.prefill`), an existing portion,
  *   or starts empty with `100g` preselected.
- * - Allows switching the reference weight unit (`100g`, `cup`, `tbsp`) and editing
- *   name, amount, calories, carbs, proteins, and fats per unit.
+ * - Typing a food name shows a substring-matched autocomplete dropdown of locally cached
+ *   foods. Selecting a barcode-sourced cached item re-queries Open Food Facts for fresh
+ *   nutrients (falling back to cached values if offline); selecting a manual cached item
+ *   fills the last-saved nutrient values directly.
+ * - Editing nutrients of a manually inputted item overwrites the cached values on save.
  * - Automatically saves changes whenever the user leaves the page.
  * - Provides a trashbin button with confirmation dialog to delete and go back.
  */
@@ -46,6 +50,8 @@ export function FoodPortionPage() {
   const {
     profile,
     today,
+    cachedFoods,
+    lookupBarcode,
     upsertPortion,
     deletePortion,
     getDraftMealName,
@@ -64,6 +70,12 @@ export function FoodPortionPage() {
   const [name, setName] = useState<string>(
     () => existingPortion?.name ?? prefill?.name ?? '',
   );
+  const [barcode, setBarcode] = useState<string | undefined>(
+    () => existingPortion?.barcode ?? prefill?.barcode,
+  );
+  const [brand, setBrand] = useState<string | undefined>(
+    () => existingPortion?.brand ?? prefill?.brand,
+  );
   const [unit, setUnit] = useState<WeightUnit>(() => existingPortion?.unit ?? '100g');
   const [amountInput, setAmountInput] = useState<string>(() =>
     String(existingPortion?.amount ?? 100),
@@ -81,18 +93,42 @@ export function FoodPortionPage() {
     String(existingPortion?.nutrientsPerUnit.fats ?? prefill?.nutrientsPer100g.fats ?? 0),
   );
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [refreshingFromDb, setRefreshingFromDb] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
 
   // Track dirty/deleted state via refs so unmount cleanup always reads fresh values
   const dirtyRef = useRef<boolean>(Boolean(existingPortion || prefill));
   const deletedRef = useRef<boolean>(false);
   const savedOnExitRef = useRef<boolean>(false);
+  const nameFieldWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  const suggestions = useMemo(
+    () => searchCachedFoods(cachedFoods, name),
+    [cachedFoods, name],
+  );
+
+  // Close autocomplete dropdown on outside click
+  useEffect(() => {
+    if (!suggestionsOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        nameFieldWrapperRef.current &&
+        !nameFieldWrapperRef.current.contains(event.target as Node)
+      ) {
+        setSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [suggestionsOpen]);
 
   const buildCurrentPortion = useCallback((): FoodPortion => {
     return {
       id: resolvedPortionId,
       name: name.trim() || t('portion.untitledFood'),
-      barcode: existingPortion?.barcode ?? prefill?.barcode,
-      brand: existingPortion?.brand ?? prefill?.brand,
+      barcode,
+      brand,
       unit,
       amount: parseDecimalInput(amountInput),
       nutrientsPerUnit: {
@@ -106,10 +142,8 @@ export function FoodPortionPage() {
     resolvedPortionId,
     name,
     t,
-    existingPortion?.barcode,
-    existingPortion?.brand,
-    prefill?.barcode,
-    prefill?.brand,
+    barcode,
+    brand,
     unit,
     amountInput,
     caloriesInput,
@@ -156,6 +190,67 @@ export function FoodPortionPage() {
 
   const currentPortion = buildCurrentPortion();
   const computedTotals = calculatePortionTotals(currentPortion);
+
+  /**
+   * Populates the form when a cached food item is chosen from the substring dropdown:
+   * - Barcode-cached items re-query Open Food Facts for up-to-date nutrients first,
+   *   falling back gracefully to cached values if offline.
+   * - Manual-cached items fill the last saved unit and nutrient values directly.
+   */
+  const handleSelectCachedFood = async (item: CachedFoodItem) => {
+    setSuggestionsOpen(false);
+    setRefreshNotice(null);
+    dirtyRef.current = true;
+
+    if (item.source === 'barcode' && item.barcode) {
+      setName(item.name);
+      setBarcode(item.barcode);
+      setBrand(item.brand);
+      setRefreshingFromDb(true);
+
+      try {
+        const fresh = await lookupBarcode(item.barcode);
+        setName(fresh.name);
+        setBarcode(fresh.barcode);
+        setBrand(fresh.brand);
+        setUnit('100g');
+        setAmountInput('100');
+        setCaloriesInput(String(fresh.nutrientsPer100g.calories));
+        setCarbsInput(String(fresh.nutrientsPer100g.carbs));
+        setProteinsInput(String(fresh.nutrientsPer100g.proteins));
+        setFatsInput(String(fresh.nutrientsPer100g.fats));
+        playSound('scan');
+      } catch {
+        // Offline / lookup failed -> use locally cached values so tracking stays uninterrupted
+        setName(item.name);
+        setBarcode(item.barcode);
+        setBrand(item.brand);
+        setUnit(item.unit);
+        setAmountInput(String(getDefaultAmountForUnit(item.unit)));
+        setCaloriesInput(String(item.nutrientsPerUnit.calories));
+        setCarbsInput(String(item.nutrientsPerUnit.carbs));
+        setProteinsInput(String(item.nutrientsPerUnit.proteins));
+        setFatsInput(String(item.nutrientsPerUnit.fats));
+        setRefreshNotice(t('portion.offlineFallbackNotice'));
+        playSound('click');
+      } finally {
+        setRefreshingFromDb(false);
+      }
+      return;
+    }
+
+    // Manual cached food -> fill exact values inputted the last time
+    setName(item.name);
+    setBarcode(undefined);
+    setBrand(undefined);
+    setUnit(item.unit);
+    setAmountInput(String(getDefaultAmountForUnit(item.unit)));
+    setCaloriesInput(String(item.nutrientsPerUnit.calories));
+    setCarbsInput(String(item.nutrientsPerUnit.carbs));
+    setProteinsInput(String(item.nutrientsPerUnit.proteins));
+    setFatsInput(String(item.nutrientsPerUnit.fats));
+    playSound('click');
+  };
 
   const handleUnitChange = (nextUnit: WeightUnit) => {
     if (nextUnit === unit) return;
@@ -216,36 +311,101 @@ export function FoodPortionPage() {
       </p>
 
       <div className="space-y-4">
-        {/* Name & barcode metadata */}
+        {/* Name, substring autocomplete dropdown & barcode metadata */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <label
-            htmlFor="portion-name"
-            className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-          >
-            {t('portion.nameLabel')}
-          </label>
-          <input
-            id="portion-name"
-            type="text"
-            value={name}
-            onChange={(e) => {
-              dirtyRef.current = true;
-              setName(e.target.value);
-            }}
-            placeholder={t('portion.namePlaceholder')}
-            className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
+          <div ref={nameFieldWrapperRef} className="relative">
+            <label
+              htmlFor="portion-name"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              {t('portion.nameLabel')}
+            </label>
+            <input
+              id="portion-name"
+              type="text"
+              autoComplete="off"
+              role="combobox"
+              aria-expanded={suggestionsOpen && suggestions.length > 0}
+              aria-autocomplete="list"
+              aria-controls="food-cache-suggestions"
+              value={name}
+              onFocus={() => {
+                if (name.trim().length > 0) setSuggestionsOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setSuggestionsOpen(false);
+              }}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setRefreshNotice(null);
+                setName(e.target.value);
+                setSuggestionsOpen(e.target.value.trim().length > 0);
+              }}
+              placeholder={t('portion.namePlaceholder')}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
 
-          {(existingPortion?.barcode || prefill?.barcode) && (
+            {suggestionsOpen && suggestions.length > 0 && (
+              <ul
+                id="food-cache-suggestions"
+                role="listbox"
+                className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              >
+                {suggestions.map((item) => (
+                  <li key={item.key} role="option" aria-selected={false}>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void handleSelectCachedFood(item)}
+                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm transition hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-slate-900 dark:text-slate-100">
+                          {item.name}
+                        </p>
+                        <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                          {item.source === 'barcode' ? (
+                            <ScanBarcode className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <PenLine className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          )}
+                          <span className="truncate">
+                            {item.brand
+                              ? item.brand
+                              : item.source === 'barcode'
+                                ? t('portion.cachedSourceBarcode')
+                                : t('portion.cachedSourceManual')}
+                          </span>
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                        {Math.round(item.nutrientsPerUnit.calories)} {t('common.kcal')} /{' '}
+                        {t(`portion.units.${item.unit}`)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {refreshingFromDb && (
+            <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>{t('portion.refreshingNutrients')}</span>
+            </div>
+          )}
+
+          {refreshNotice && (
+            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{refreshNotice}</p>
+          )}
+
+          {barcode && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono dark:bg-slate-800">
-                {t('portion.barcodeBadge', {
-                  barcode: existingPortion?.barcode ?? prefill?.barcode,
-                })}
+                {t('portion.barcodeBadge', { barcode })}
               </span>
-              {(existingPortion?.brand || prefill?.brand) && (
-                <span>{existingPortion?.brand ?? prefill?.brand}</span>
-              )}
+              {brand && <span>{brand}</span>}
             </div>
           )}
 

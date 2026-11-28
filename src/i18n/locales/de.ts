@@ -138,6 +138,10 @@ const de = {
     deleteMessage: 'Möchtest du dieses Lebensmittel wirklich löschen und zur vorherigen Seite zurückkehren?',
     deleteAria: 'Lebensmittel löschen',
     untitledFood: 'Unbenanntes Lebensmittel',
+    cachedSourceBarcode: 'Barcode-Datenbank',
+    cachedSourceManual: 'Manuell gespeichert',
+    refreshingNutrients: 'Aktualisiere Nährwerte aus Open Food Facts...',
+    offlineFallbackNotice: 'Offline – gespeicherte Nährwerte wurden übernommen.',
   },
   calendar: {
     title: 'Kalender',

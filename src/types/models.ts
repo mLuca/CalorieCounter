@@ -68,6 +68,24 @@ export interface DailyLog {
   meals: Meal[];
 }
 
+export type CachedFoodSource = 'barcode' | 'manual';
+
+/**
+ * Cached food entry stored encrypted inside the user's profile so previously used
+ * foods (from barcode scans or manual input) appear in `food-portion-page` suggestions.
+ */
+export interface CachedFoodItem {
+  /** Stable deduplication key: `barcode:<ean>` or `manual:<normalizedName>` */
+  key: string;
+  name: string;
+  source: CachedFoodSource;
+  barcode?: string;
+  brand?: string;
+  unit: WeightUnit;
+  nutrientsPerUnit: NutrientProfile;
+  updatedAt: string;
+}
+
 export interface UserProfileData {
   schemaVersion: 1;
   id: string;
@@ -75,6 +93,8 @@ export interface UserProfileData {
   preferences: UserPreferences;
   /** Daily logs keyed by YYYY-MM-DD */
   logs: Record<string, DailyLog>;
+  /** Local encrypted cache of previously used foods for substring autocomplete */
+  foodCache?: CachedFoodItem[];
   createdAt: string;
   updatedAt: string;
 }

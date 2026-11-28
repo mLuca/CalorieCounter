@@ -138,6 +138,10 @@ const en = {
     deleteMessage: 'Are you sure you want to delete this food item and go back?',
     deleteAria: 'Delete food item',
     untitledFood: 'Untitled food',
+    cachedSourceBarcode: 'Barcode database',
+    cachedSourceManual: 'Saved manually',
+    refreshingNutrients: 'Refreshing nutrients from Open Food Facts...',
+    offlineFallbackNotice: 'Offline – using cached nutrient values.',
   },
   calendar: {
     title: 'Calendar',

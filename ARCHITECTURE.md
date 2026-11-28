@@ -48,6 +48,7 @@ export interface StorageAdapter {
 - Targets German consumers first by querying the **Open Food Facts Germany** REST API (`https://de.openfoodfacts.org/api/v2/product/{barcode}.json`), with automatic fallback to `https://world.openfoodfacts.org/api/v2/product/{barcode}.json`.
 - Prioritizes German product names (`product_name_de` → `product_name` → `generic_name_de` → `generic_name`).
 - Normalizes nutrients to per-`100g` values (`energy-kcal_100g`, `carbohydrates_100g`, `proteins_100g`, `fat_100g`), including automatic `kJ → kcal` conversion (`÷ 4.184`) when labels only list kilojoules.
+- **Encrypted Local Food Cache & Autocomplete (`src/services/foodCache.ts`, `FoodPortionPage.tsx`)**: Every food used in a meal (barcode-scanned or manually entered) is cached inside the user's encrypted `UserProfileData.foodCache` (keyed by `barcode:<ean>` or `manual:<normalizedName>`). Typing in `FoodPortionPage` displays a case-insensitive substring autocomplete dropdown. Selecting a barcode-cached item re-queries Open Food Facts for fresh nutrients first (falling back to cached values if offline); selecting a manual item populates the last inputted unit and nutrients, and any subsequent nutrient edit overwrites that manual cache entry on save.
 
 ## 4. Nutrition Domain & Unit Conversions (`src/services/nutrition.ts`)
 
