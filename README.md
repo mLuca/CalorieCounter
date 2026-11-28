@@ -22,7 +22,27 @@ npm run build      # Type-check and build production web/PWA bundle
 
 ## Android App (Capacitor)
 
-The native Capacitor Android project is configured in `android/` (including `CAMERA` permission for barcode scanning). To rebuild and open it in Android Studio:
+The native Capacitor Android project is configured in `android/` (including `CAMERA` permission for barcode scanning).
+
+Before building, install **JDK 17 LTS** and the **Android SDK Command-line Tools** (latest). Android Studio is optional. Configure `JAVA_HOME` to point to JDK 17 and `ANDROID_HOME` to your Android SDK directory, then install the SDK packages used by this project:
+
+```bash
+sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+sdkmanager --licenses
+```
+
+`platform-tools` includes `adb`, which is useful for installing the APK on a connected device. To build an installable debug APK without opening Android Studio:
+
+```bash
+npm run cap:sync
+cd android
+./gradlew assembleDebug       # macOS/Linux
+.\gradlew.bat assembleDebug   # Windows PowerShell
+```
+
+The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+To rebuild and open the project in Android Studio instead:
 
 ```bash
 npm run cap:sync           # Build web bundle and sync into android/
