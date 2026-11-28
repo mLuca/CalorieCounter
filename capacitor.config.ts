@@ -12,6 +12,10 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
   },
+  android: {
+    // Ensure the WebView respects Android 15+ edge-to-edge status/nav bar insets
+    adjustMarginsForEdgeToEdge: 'force',
+  },
 };
 
 export default config;

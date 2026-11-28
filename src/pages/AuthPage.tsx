@@ -105,8 +105,9 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
       : t('auth.loginSubtitle');
 
   return (
-    <div className="flex min-h-dvh flex-col bg-slate-50 px-4 py-6 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <div className="mx-auto flex w-full max-w-md items-center justify-between">
+    <div className="safe-pt safe-pb safe-px flex min-h-dvh flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <div className="flex flex-1 flex-col px-4 py-6">
+        <div className="mx-auto flex w-full max-w-md items-center justify-between">
         {switchMode && profile ? (
           <button
             type="button"
@@ -291,6 +292,7 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
           <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span>{t('auth.encryptionNote')}</span>
         </div>
+      </div>
       </div>
     </div>
   );

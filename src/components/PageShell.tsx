@@ -24,8 +24,8 @@ export function PageShell({
   const { t } = useTranslation();
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
+    <div className="safe-pb safe-px min-h-dvh bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <header className="safe-pt sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
         <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-4">
           <div className="flex min-w-0 items-center gap-2">
             {onBack && (

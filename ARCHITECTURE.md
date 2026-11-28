@@ -8,6 +8,7 @@ This document catalogues the key architectural choices, security guarantees, dat
 - **Why**:
   - Runs natively as a responsive Progressive Web App (PWA) in desktop and mobile browsers.
   - Packages directly into a native Android app via `@capacitor/android` (`npm run cap:sync`) with `androidScheme: 'https'`, ensuring Web Crypto API (`crypto.subtle`) and camera APIs (`navigator.mediaDevices.getUserMedia`) behave consistently in Android WebView.
+  - **Android Edge-to-Edge & Safe Areas**: Targets SDK 35 (Android 15+), where edge-to-edge rendering is enforced by default. `capacitor.config.ts` sets `android.adjustMarginsForEdgeToEdge: 'force'`, and `MainActivity.java` explicitly applies `WindowInsetsCompat` (`systemBars | displayCutout` plus `ime` bottom insets) to the WebView along with light/dark status-bar icon contrast (`WindowInsetsControllerCompat`) and matching light/night `windowBackground` styles. CSS `env(safe-area-inset-*)` utilities additionally protect standalone PWAs on notched devices.
 - **Barcode Scanning**: Uses the industry-standard `html5-qrcode` library configured for EAN-13, EAN-8, UPC-A, UPC-E, and Code 128, with an automatic manual barcode input fallback when camera access is unavailable or denied.
 
 ## 2. Encrypted Local-First Storage & Future Web Database Migration
