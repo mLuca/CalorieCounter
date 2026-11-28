@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PageShell } from '../components/PageShell';
-import { useApp } from '../context/AppContext';
+import { useApp, useHardwareBackButton } from '../context/AppContext';
 import type { Language, ThemeMode } from '../types/models';
 import { toDateKey } from '../utils/dates';
 
@@ -46,6 +46,13 @@ export function SettingsPage() {
     String(profile?.preferences.dailyCalorieLimit ?? 2000),
   );
   const [biometricBusy, setBiometricBusy] = useState(false);
+
+  const handleBack = () => {
+    playSound('click');
+    navigate(`/day/${toDateKey(today)}`);
+  };
+
+  useHardwareBackButton(handleBack, Boolean(profile));
 
   if (!profile) return null;
 

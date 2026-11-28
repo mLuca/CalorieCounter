@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { startOfMonth } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { PageShell } from '../components/PageShell';
-import { useApp } from '../context/AppContext';
+import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { getDayCalorieStatus } from '../services/nutrition';
 import {
   buildCalendarMonthGrid,
@@ -47,6 +47,13 @@ export function CalendarPage() {
       .filter((y) => Number.isFinite(y));
     return years.length > 0 ? Math.min(...years) : undefined;
   }, [profile]);
+
+  const handleBack = () => {
+    playSound('click');
+    navigate(`/day/${toDateKey(initialDate)}`);
+  };
+
+  useHardwareBackButton(handleBack, Boolean(profile));
 
   if (!profile) return null;
 

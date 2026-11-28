@@ -4,7 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageShell } from '../components/PageShell';
-import { useApp } from '../context/AppContext';
+import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
 import type { FoodLookupResult } from '../services/foodFinder';
 import {
@@ -142,6 +142,16 @@ export function FoodPortionPage() {
     };
   }, [persistIfNeeded]);
 
+  const handleBack = useCallback(() => {
+    persistIfNeeded();
+    if (!deletedRef.current && dirtyRef.current) {
+      playSound('save');
+    }
+    navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
+  }, [persistIfNeeded, playSound, navigate, dateKey, resolvedMealId]);
+
+  useHardwareBackButton(handleBack, true);
+
   if (!profile) return null;
 
   const currentPortion = buildCurrentPortion();
@@ -167,14 +177,6 @@ export function FoodPortionPage() {
     setProteinsInput(String(converted.proteins));
     setFatsInput(String(converted.fats));
     playSound('click');
-  };
-
-  const handleBack = () => {
-    persistIfNeeded();
-    if (!deletedRef.current && dirtyRef.current) {
-      playSound('save');
-    }
-    navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
   };
 
   const handleConfirmDelete = async () => {

@@ -70,6 +70,9 @@ export interface StorageAdapter {
 
 - **Sequential Encrypted Writes**: `AppContext` serializes profile re-encryption writes through an internal promise queue (`persistQueueRef`) while applying optimistic in-memory updates immediately so rapid edits never race or drop data.
 - **Auto-Save on Leave (`FoodPortionPage`)**: Tracks dirty/deleted flags via refs and flushes an idempotent `upsertPortion` on both explicit Back navigation and route unmount cleanup, while trashbin deletion cancels auto-save after user confirmation.
+- **Android Hardware Back Button / Gesture Hierarchy (`@capacitor/app`, `src/services/appNavigationService.ts`, `useHardwareBackButton`)**:
+  - Uses `@capacitor/app`'s AndroidX `OnBackPressedDispatcher` integration with a LIFO handler stack so modals (`ConfirmDialog`, `BarcodeScannerModal`) and child pages (`FoodPortionPage → AddMealPage → DailyTrackingPage`, `CalendarPage → DailyTrackingPage`, `SettingsPage → DailyTrackingPage`, `Switch User → previous page`) unwind cleanly up the hierarchy while running their normal save/cleanup handlers.
+  - Once logged in, `DailyTrackingPage` acts as the root view (never returning to Login via hardware Back): the first Back press displays a fading `ExitBackToast` overlay for 2 seconds, and a second Back press within 2 seconds exits the app via `App.exitApp()`. When logged out on `/auth`, hardware Back closes the app directly (while an active native `BiometricPrompt` intercepts Back natively to fall back to password input).
 
 ## 6. Localization, Theming & Audio
 

@@ -18,10 +18,15 @@ import {
   type UserProfileData,
 } from '../types/models';
 import {
+  createDefaultAppNavigationService,
+  type AppNavigationService,
+} from '../services/appNavigationService';
+import {
   createDefaultBiometricService,
   type BiometricEnrollResult,
   type BiometricService,
 } from '../services/biometricService';
+import { ExitBackToast } from '../components/ExitBackToast';
 import { lookupFoodByBarcode, type FoodLookupResult } from '../services/foodFinder';
 import { ProfileService, type UnlockedSession } from '../services/profileService';
 import {
@@ -82,6 +87,7 @@ export interface AppContextValue {
   clearDraftMealName: (mealId: string) => void;
   lookupBarcode: (barcode: string) => Promise<FoodLookupResult>;
   playSound: (effect: SoundEffectType) => void;
+  registerBackHandler: (handlerRef: React.MutableRefObject<() => void>) => () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -92,6 +98,8 @@ export interface AppProviderProps {
   devicePrefsStorage?: DevicePrefsStorage;
   rememberedSessionStorage?: RememberedSessionStorage;
   biometricService?: BiometricService;
+  appNavigationService?: AppNavigationService;
+  exitConfirmWindowMs?: number;
   pbkdf2Iterations?: number;
   todayOverride?: Date;
   lookupBarcodeOverride?: (barcode: string) => Promise<FoodLookupResult>;
@@ -118,6 +126,8 @@ export function AppProvider({
   devicePrefsStorage: devicePrefsOverride,
   rememberedSessionStorage: rememberedOverride,
   biometricService: biometricOverride,
+  appNavigationService: appNavigationOverride,
+  exitConfirmWindowMs = 2000,
   pbkdf2Iterations,
   todayOverride,
   lookupBarcodeOverride,
@@ -125,6 +135,10 @@ export function AppProvider({
   const biometricService = useMemo(
     () => biometricOverride ?? createDefaultBiometricService(),
     [biometricOverride],
+  );
+  const appNavigationService = useMemo(
+    () => appNavigationOverride ?? createDefaultAppNavigationService(),
+    [appNavigationOverride],
   );
   const isAndroidApp = biometricService.isAndroidApp();
 
@@ -162,11 +176,17 @@ export function AppProvider({
   const [biometricEnabledForCurrentUser, setBiometricEnabledForCurrentUser] = useState(false);
   const [pendingBiometricSetup, setPendingBiometricSetup] = useState(false);
   const [shouldAutoPromptBiometric, setShouldAutoPromptBiometric] = useState(true);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [exitToastFading, setExitToastFading] = useState(false);
 
   // Refs keep sequential persistence atomic so rapid edits never overwrite each other
   const sessionRef = useRef<UnlockedSession | null>(null);
   const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
   const draftMealNamesRef = useRef<Map<string, string>>(new Map());
+  const backHandlersRef = useRef<Array<React.MutableRefObject<() => void>>>([]);
+  const lastRootBackAtRef = useRef<number>(0);
+  const exitToastFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitToastHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const today = useMemo(() => getToday(todayOverride), [todayOverride]);
 
@@ -666,6 +686,97 @@ export function AppProvider({
     [lookupBarcodeOverride],
   );
 
+  const registerBackHandler = useCallback(
+    (handlerRef: React.MutableRefObject<() => void>) => {
+      backHandlersRef.current.push(handlerRef);
+      return () => {
+        const idx = backHandlersRef.current.indexOf(handlerRef);
+        if (idx >= 0) {
+          backHandlersRef.current.splice(idx, 1);
+        }
+      };
+    },
+    [],
+  );
+
+  const clearExitToastTimers = useCallback(() => {
+    if (exitToastFadeTimerRef.current !== null) {
+      clearTimeout(exitToastFadeTimerRef.current);
+      exitToastFadeTimerRef.current = null;
+    }
+    if (exitToastHideTimerRef.current !== null) {
+      clearTimeout(exitToastHideTimerRef.current);
+      exitToastHideTimerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Central Android hardware Back button / gesture dispatcher:
+   * 1. Delegates to the topmost active modal or child view handler (LIFO stack).
+   * 2. On the logged-in root view (`daily-tracking-page`), requires two Back presses
+   *    within `exitConfirmWindowMs` (2 seconds), showing a fading toast on the first press.
+   * 3. On the logged-out root view (`Login/UserSelection`), closes the app directly.
+   */
+  useEffect(() => {
+    if (!appNavigationService.isAndroidApp()) return;
+
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+
+    void appNavigationService
+      .addBackButtonListener(() => {
+        const stack = backHandlersRef.current;
+        if (stack.length > 0) {
+          stack[stack.length - 1].current();
+          return;
+        }
+
+        if (sessionRef.current !== null) {
+          const now = Date.now();
+          if (lastRootBackAtRef.current > 0 && now - lastRootBackAtRef.current <= exitConfirmWindowMs) {
+            clearExitToastTimers();
+            lastRootBackAtRef.current = 0;
+            setExitToastVisible(false);
+            setExitToastFading(false);
+            void appNavigationService.exitApp();
+            return;
+          }
+
+          clearExitToastTimers();
+          lastRootBackAtRef.current = now;
+          setExitToastVisible(true);
+          setExitToastFading(false);
+
+          const fadeDelay = Math.max(0, exitConfirmWindowMs - 300);
+          exitToastFadeTimerRef.current = setTimeout(() => {
+            setExitToastFading(true);
+          }, fadeDelay);
+
+          exitToastHideTimerRef.current = setTimeout(() => {
+            lastRootBackAtRef.current = 0;
+            setExitToastVisible(false);
+            setExitToastFading(false);
+          }, exitConfirmWindowMs);
+          return;
+        }
+
+        void appNavigationService.exitApp();
+      })
+      .then((unsub) => {
+        if (cancelled) {
+          unsub();
+        } else {
+          unsubscribe = unsub;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      clearExitToastTimers();
+      if (unsubscribe) unsubscribe();
+    };
+  }, [appNavigationService, exitConfirmWindowMs, clearExitToastTimers]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       session,
@@ -700,6 +811,7 @@ export function AppProvider({
       clearDraftMealName,
       lookupBarcode,
       playSound,
+      registerBackHandler,
     }),
     [
       session,
@@ -733,10 +845,16 @@ export function AppProvider({
       clearDraftMealName,
       lookupBarcode,
       playSound,
+      registerBackHandler,
     ],
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      <ExitBackToast visible={exitToastVisible} fadingOut={exitToastFading} />
+    </AppContext.Provider>
+  );
 }
 
 export function useApp(): AppContextValue {
@@ -745,4 +863,20 @@ export function useApp(): AppContextValue {
     throw new Error('useApp must be used inside AppProvider');
   }
   return ctx;
+}
+
+/**
+ * Registers a LIFO Android hardware Back handler while `active` is true.
+ * Uses a ref so re-renders update the callback without disturbing stack priority
+ * (ensuring modals always stay above their parent page).
+ */
+export function useHardwareBackButton(handler: () => void, active = true): void {
+  const ctx = useContext(AppContext);
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
+  useEffect(() => {
+    if (!ctx || !active) return;
+    return ctx.registerBackHandler(handlerRef);
+  }, [ctx, active]);
 }

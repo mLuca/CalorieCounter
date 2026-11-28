@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { useApp } from '../context/AppContext';
+import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { InvalidCredentialsError } from '../services/crypto';
 import { UsernameTakenError, ValidationError } from '../services/profileService';
 import { toDateKey } from '../utils/dates';
@@ -72,6 +72,12 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
 
   const activeMode = isFirstRun ? 'create' : mode;
   const activeLang = profile?.preferences.language ?? preAuthLanguage;
+
+  // When opened via "Switch User" from daily-tracking or preferences, Back returns to that view
+  useHardwareBackButton(
+    () => navigate(-1),
+    Boolean(switchMode && profile && !pendingBiometricSetup),
+  );
 
   const focusPasswordInput = useCallback(() => {
     const input = passwordInputRef.current;

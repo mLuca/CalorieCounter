@@ -4,7 +4,7 @@ import { Check, Loader2, Plus, ScanBarcode } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { PageShell } from '../components/PageShell';
-import { useApp } from '../context/AppContext';
+import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
 import { FoodLookupNetworkError, FoodNotFoundError } from '../services/foodFinder';
 import { calculateMealTotals, calculatePortionTotals } from '../services/nutrition';
@@ -54,8 +54,6 @@ export function AddMealPage() {
     }
   }, [existingMeal]);
 
-  if (!profile) return null;
-
   const portions = existingMeal?.portions ?? [];
   const totals = existingMeal
     ? calculateMealTotals(existingMeal)
@@ -95,6 +93,12 @@ export function AddMealPage() {
 
     navigate(`/day/${dateKey}`);
   };
+
+  useHardwareBackButton(() => {
+    void commitAndReturn();
+  }, Boolean(profile));
+
+  if (!profile) return null;
 
   const handleOpenEmptyPortion = () => {
     setDraftMealName(resolvedMealId, mealName);

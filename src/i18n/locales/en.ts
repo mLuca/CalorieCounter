@@ -14,6 +14,7 @@ const en = {
     today: 'Today',
     kcal: 'kcal',
     gramsShort: 'g',
+    pressBackAgainToExit: 'Press back again to exit',
   },
   auth: {
     welcomeTitle: 'Welcome to CalorieCounter',

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useHardwareBackButton } from '../context/AppContext';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -28,6 +29,8 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
+
+  useHardwareBackButton(onCancel, open);
 
   useEffect(() => {
     if (!open) return;

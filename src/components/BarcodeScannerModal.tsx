@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Camera, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useHardwareBackButton } from '../context/AppContext';
 import { sanitizeBarcode } from '../services/foodFinder';
 
 export interface BarcodeScannerModalProps {
@@ -29,6 +30,9 @@ export function BarcodeScannerModal({
   );
   const [manualCode, setManualCode] = useState('');
   const detectedRef = useRef(false);
+
+  // Android Back button closes the barcode scanner and returns to add-meal-page
+  useHardwareBackButton(onClose, open);
 
   useEffect(() => {
     if (!open) return;

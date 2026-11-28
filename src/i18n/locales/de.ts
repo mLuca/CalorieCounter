@@ -14,6 +14,7 @@ const de = {
     today: 'Heute',
     kcal: 'kcal',
     gramsShort: 'g',
+    pressBackAgainToExit: 'Zum Beenden erneut „Zurück“ drücken',
   },
   auth: {
     welcomeTitle: 'Willkommen bei CalorieCounter',
