@@ -19,7 +19,7 @@ export function ExitBackToast({ visible, fadingOut }: ExitBackToastProps) {
       data-testid="exit-back-toast"
       role="status"
       aria-live="polite"
-      className={`animate-toast-fade-in pointer-events-none fixed inset-x-0 bottom-8 z-50 flex justify-center px-4 transition-opacity duration-300 ${
+      className={`animate-toast-fade-in pointer-events-none fixed inset-x-0 bottom-10 z-[9999] flex justify-center px-4 transition-opacity duration-300 ${
         fadingOut ? 'opacity-0' : 'opacity-100'
       }`}
     >

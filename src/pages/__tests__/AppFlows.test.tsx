@@ -227,7 +227,7 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.click(screen.getByRole('button', { name: 'Done' }));
 
     // Navigate to previous day (Nov 26) and log 1400 kcal (over limit -> red)
-    await user.click(screen.getByRole('button', { name: 'Previous day' }));
+    await user.click(await screen.findByRole('button', { name: 'Previous day' }));
     expect(screen.getByText('Thursday, Nov 26, 2026')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Add a meal' }));
@@ -241,7 +241,7 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.click(screen.getByRole('button', { name: 'Done' }));
 
     // Open calendar page
-    await user.click(screen.getByRole('button', { name: 'Open calendar' }));
+    await user.click(await screen.findByRole('button', { name: 'Open calendar' }));
     expect(screen.getByTestId('calendar-current-date')).toHaveTextContent('Friday, Nov 27, 2026');
     expect(screen.getByRole('button', { name: 'Next month' })).toBeDisabled();
 

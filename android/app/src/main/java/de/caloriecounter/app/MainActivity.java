@@ -4,12 +4,14 @@ import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 /**
  * Main Capacitor Android Activity.
@@ -27,6 +29,46 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         applySystemBarAppearance();
         applyWebViewWindowInsets();
+        evictStaleServiceWorkers();
+    }
+
+    /**
+     * Clears WebView HTTP cache and unregisters any legacy PWA Service Worker on Android
+     * without touching IndexedDB or localStorage (so encrypted user profiles remain intact).
+     * Guarantees APK updates always execute the freshly bundled JS assets on first launch.
+     */
+    private void evictStaleServiceWorkers() {
+        if (bridge == null || bridge.getWebView() == null) {
+            return;
+        }
+
+        bridge.getWebView().clearCache(true);
+        bridge.addWebViewListener(
+            new WebViewListener() {
+                private boolean cleaned = false;
+
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    if (cleaned) {
+                        return;
+                    }
+                    cleaned = true;
+                    String script =
+                        "(function(){" +
+                        "if(!('serviceWorker' in navigator))return;" +
+                        "var hadCtrl=!!navigator.serviceWorker.controller;" +
+                        "navigator.serviceWorker.getRegistrations().then(function(regs){" +
+                        "if(!regs.length&&!hadCtrl)return;" +
+                        "return Promise.all(regs.map(function(r){return r.unregister();}))" +
+                        ".then(function(){" +
+                        "if('caches' in window){return caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k);}));});}" +
+                        "}).then(function(){if(hadCtrl){location.reload();}});" +
+                        "});" +
+                        "})();";
+                    webView.evaluateJavascript(script, null);
+                }
+            }
+        );
     }
 
     @Override
