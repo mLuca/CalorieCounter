@@ -54,15 +54,33 @@ describe('nutrition domain calculations', () => {
       proteins: 0,
       fats: 27,
     });
+
+    const recipePortion: FoodPortion = {
+      id: 'p4',
+      name: 'Selbstgemachte Lasagne',
+      unit: 'portion',
+      amount: 1.5,
+      nutrientsPerUnit: { calories: 600, carbs: 50, proteins: 32, fats: 28 },
+    };
+
+    expect(calculatePortionTotals(recipePortion)).toEqual({
+      calories: 900,
+      carbs: 75,
+      proteins: 48,
+      fats: 42,
+    });
   });
 
-  it('converts per-unit nutrients proportionally between 100g, cup, and tbsp', () => {
+  it('converts per-unit nutrients proportionally between 100g, cup, and tbsp while leaving portion unchanged', () => {
     const per100g = { calories: 100, carbs: 10, proteins: 5, fats: 2 };
     const perCup = convertNutrientsBetweenUnits(per100g, '100g', 'cup');
     expect(perCup).toEqual({ calories: 240, carbs: 24, proteins: 12, fats: 4.8 });
 
     const perTbsp = convertNutrientsBetweenUnits(per100g, '100g', 'tbsp');
     expect(perTbsp).toEqual({ calories: 15, carbs: 1.5, proteins: 0.8, fats: 0.3 });
+
+    const perPortion = convertNutrientsBetweenUnits(per100g, '100g', 'portion');
+    expect(perPortion).toEqual(per100g);
   });
 
   it('aggregates meal totals, day totals, and calendar status (empty / within / over)', () => {

@@ -125,14 +125,15 @@ describe('CalorieCounter end-to-end feature flows', () => {
     });
     expect(screen.getByTestId('meal-total-calories')).toHaveTextContent('540 kcal');
 
-    // 3. Add a second manual portion using '+' icon, switch unit to 'Esslöffel' (tbsp), auto-save on leave
+    // 3. Add a second manual portion using '+' icon, switch unit to 'Portion', enter recipe macros, auto-save on leave
     await user.click(screen.getByRole('button', { name: 'Manuell hinzufügen' }));
     await user.type(screen.getByLabelText('Lebensmittelname'), 'Honig');
-    await user.click(screen.getByRole('radio', { name: 'Esslöffel' }));
-    expect(screen.getByRole('radio', { name: 'Esslöffel' })).toHaveAttribute(
+    await user.click(screen.getByRole('radio', { name: 'Portion' }));
+    expect(screen.getByRole('radio', { name: 'Portion' })).toHaveAttribute(
       'aria-checked',
       'true',
     );
+    expect(screen.getByLabelText('Anzahl Portionen')).toHaveValue(1);
     const calInput = screen.getByLabelText('Kalorien (kcal)');
     await user.clear(calInput);
     await user.type(calInput, '60');

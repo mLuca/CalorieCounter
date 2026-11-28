@@ -9,8 +9,9 @@ import type {
 /**
  * Culinary weight equivalents in grams used when switching a food item's reference unit
  * between 100g, cup (Tasse, ~240g), and tablespoon (Esslöffel, ~15g).
+ * `portion` intentionally has no fixed gram weight (it represents a full meal/recipe serving).
  */
-export const UNIT_GRAM_EQUIVALENTS: Record<WeightUnit, number> = {
+export const UNIT_GRAM_EQUIVALENTS: Record<Exclude<WeightUnit, 'portion'>, number> = {
   '100g': 100,
   cup: 240,
   tbsp: 15,
@@ -33,15 +34,16 @@ export function getDefaultAmountForUnit(unit: WeightUnit): number {
 }
 
 /**
- * Converts per-unit nutritional values proportionally when the user switches the
- * reference unit (e.g., from Open Food Facts 100g values to cup or tablespoon).
+ * Converts per-unit nutritional values proportionally when the user switches between
+ * weight/volume units (`100g`, `cup`, `tbsp`). Switching to or from `portion` preserves
+ * the entered values unchanged because a meal/recipe portion has no universal gram weight.
  */
 export function convertNutrientsBetweenUnits(
   nutrients: NutrientProfile,
   fromUnit: WeightUnit,
   toUnit: WeightUnit,
 ): NutrientProfile {
-  if (fromUnit === toUnit) {
+  if (fromUnit === toUnit || fromUnit === 'portion' || toUnit === 'portion') {
     return { ...nutrients };
   }
   const factor = UNIT_GRAM_EQUIVALENTS[toUnit] / UNIT_GRAM_EQUIVALENTS[fromUnit];

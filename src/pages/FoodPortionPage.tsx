@@ -20,7 +20,7 @@ interface PortionLocationState {
   prefill?: FoodLookupResult;
 }
 
-const WEIGHT_UNITS: WeightUnit[] = ['100g', 'cup', 'tbsp'];
+const WEIGHT_UNITS: WeightUnit[] = ['100g', 'cup', 'tbsp', 'portion'];
 
 function parseDecimalInput(raw: string): number {
   const normalized = raw.replace(',', '.');
@@ -289,7 +289,9 @@ export function FoodPortionPage() {
       ? t('portion.amountLabelGrams')
       : unit === 'cup'
         ? t('portion.amountLabelCup')
-        : t('portion.amountLabelTbsp');
+        : unit === 'tbsp'
+          ? t('portion.amountLabelTbsp')
+          : t('portion.amountLabelPortion');
 
   return (
     <PageShell
@@ -415,7 +417,7 @@ export function FoodPortionPage() {
               {t('portion.unitLabel')}
             </span>
             <div
-              className="mt-1.5 grid grid-cols-3 gap-2"
+              className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4"
               role="radiogroup"
               aria-label={t('portion.unitLabel')}
             >

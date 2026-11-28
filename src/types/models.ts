@@ -10,7 +10,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 export type Language = 'de' | 'en';
 
-export type WeightUnit = '100g' | 'cup' | 'tbsp';
+export type WeightUnit = '100g' | 'cup' | 'tbsp' | 'portion';
 
 export interface UserPreferences {
   /** Target daily calorie intake in kcal */

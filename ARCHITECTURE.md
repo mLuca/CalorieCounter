@@ -56,6 +56,7 @@ export interface StorageAdapter {
   - `100g` (preselected default; user enters grams, scaled by `amount / 100`)
   - `cup` / `Tasse` (user enters cup count, scaled by `amount`, conversion equivalent `240g`)
   - `tbsp` / `Esslöffel` (user enters tablespoon count, scaled by `amount`, conversion equivalent `15g`)
+  - `portion` / `Portion` (user enters portion count for whole meals/recipes, scaled by `amount`; preserves entered nutrient values 1:1 when switching to/from other units since portions have no fixed gram weight)
 - Switching the reference unit converts existing per-unit values proportionally so scanned Open Food Facts items adapt smoothly while keeping all nutrient fields directly editable.
 
 ## 5. Routing, Auto-Save & State Management (`src/context/AppContext.tsx`, `src/App.tsx`)
