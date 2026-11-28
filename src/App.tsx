@@ -32,7 +32,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
  * render `AppRoutes` inside `MemoryRouter` with deterministic initial routes.
  */
 export function AppRoutes() {
-  const { session, isInitializing, today } = useApp();
+  const { session, isInitializing, today, pendingBiometricSetup } = useApp();
 
   if (isInitializing) {
     return (
@@ -48,7 +48,9 @@ export function AppRoutes() {
     <Routes>
       <Route
         path="/auth"
-        element={session ? <Navigate to={todayPath} replace /> : <AuthPage />}
+        element={
+          session && !pendingBiometricSetup ? <Navigate to={todayPath} replace /> : <AuthPage />
+        }
       />
       <Route path="/switch-user" element={<AuthPage switchMode />} />
       <Route

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Fingerprint,
   LogOut,
   Monitor,
   Moon,
@@ -28,11 +29,23 @@ import { toDateKey } from '../utils/dates';
 export function SettingsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { profile, today, updatePreferences, logout, playSound } = useApp();
+  const {
+    profile,
+    today,
+    isAndroidApp,
+    biometricAvailable,
+    biometricEnabledForCurrentUser,
+    enableBiometricsForCurrentUser,
+    disableBiometricsForCurrentUser,
+    updatePreferences,
+    logout,
+    playSound,
+  } = useApp();
 
   const [limitInput, setLimitInput] = useState<string>(() =>
     String(profile?.preferences.dailyCalorieLimit ?? 2000),
   );
+  const [biometricBusy, setBiometricBusy] = useState(false);
 
   if (!profile) return null;
 
@@ -67,6 +80,24 @@ export function SettingsPage() {
   const handleLock = () => {
     logout();
     navigate('/auth', { replace: true });
+  };
+
+  const handleBiometricToggle = async () => {
+    if (biometricBusy) return;
+    setBiometricBusy(true);
+    try {
+      if (biometricEnabledForCurrentUser) {
+        await disableBiometricsForCurrentUser();
+        playSound('click');
+      } else {
+        const res = await enableBiometricsForCurrentUser();
+        if (res.enrolled) {
+          playSound('save');
+        }
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
   };
 
   const themeOptions: Array<{ value: ThemeMode; label: string; icon: typeof Sun }> = [
@@ -239,6 +270,45 @@ export function SettingsPage() {
             />
           </button>
         </section>
+
+        {/* Per-user Android biometric login toggle (Android-app mode only) */}
+        {isAndroidApp && biometricAvailable && (
+          <section className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 text-emerald-600 dark:text-emerald-400">
+                <Fingerprint className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  {t('settings.biometricLabel')}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {t('settings.biometricDescription')}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              disabled={biometricBusy}
+              aria-checked={biometricEnabledForCurrentUser}
+              aria-label={t('settings.biometricLabel')}
+              onClick={() => void handleBiometricToggle()}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition disabled:opacity-60 ${
+                biometricEnabledForCurrentUser
+                  ? 'bg-emerald-600'
+                  : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition ${
+                  biometricEnabledForCurrentUser ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </section>
+        )}
       </div>
     </PageShell>
   );

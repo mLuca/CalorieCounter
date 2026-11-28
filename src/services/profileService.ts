@@ -11,8 +11,10 @@ import {
   decryptProfileData,
   deriveEncryptionKey,
   encryptProfileData,
+  exportEncryptionKey,
   generateId,
   hashUsername,
+  importEncryptionKey,
 } from './crypto';
 import type { StorageAdapter } from './storage/StorageAdapter';
 
@@ -52,10 +54,16 @@ export interface UnlockedSession {
 export class ProfileService {
   private readonly storage: StorageAdapter;
   private readonly iterations: number;
+  private readonly extractableKeys: boolean;
 
-  constructor(storage: StorageAdapter, iterations = DEFAULT_PBKDF2_ITERATIONS) {
+  constructor(
+    storage: StorageAdapter,
+    iterations = DEFAULT_PBKDF2_ITERATIONS,
+    extractableKeys = false,
+  ) {
     this.storage = storage;
     this.iterations = iterations;
+    this.extractableKeys = extractableKeys;
   }
 
   async getProfileCount(): Promise<number> {
@@ -64,6 +72,17 @@ export class ProfileService {
 
   async hasProfiles(): Promise<boolean> {
     return (await this.storage.countProfiles()) > 0;
+  }
+
+  /**
+   * Resolves a typed or remembered username to its opaque profile ID without
+   * ever storing usernames in plaintext inside the storage adapter.
+   */
+  async findProfileIdByUsername(rawUsername: string): Promise<string | null> {
+    const username = rawUsername.trim();
+    if (!username) return null;
+    const record = await this.findRecordByUsername(username);
+    return record?.id ?? null;
   }
 
   /**
@@ -124,7 +143,12 @@ export class ProfileService {
       this.iterations,
     );
     const keySalt = createSalt();
-    const key = await deriveEncryptionKey(password, keySalt, this.iterations);
+    const key = await deriveEncryptionKey(
+      password,
+      keySalt,
+      this.iterations,
+      this.extractableKeys,
+    );
     const { iv, ciphertext } = await encryptProfileData(profile, key);
 
     const record: EncryptedProfileRecord = {
@@ -168,7 +192,12 @@ export class ProfileService {
       throw new InvalidCredentialsError();
     }
 
-    const key = await deriveEncryptionKey(password, record.keySalt, record.iterations);
+    const key = await deriveEncryptionKey(
+      password,
+      record.keySalt,
+      record.iterations,
+      this.extractableKeys,
+    );
     const profile = await decryptProfileData(record.ciphertext, record.iv, key);
 
     return {
@@ -182,6 +211,44 @@ export class ProfileService {
         iterations: record.iterations,
       },
     };
+  }
+
+  /**
+   * Restores an encrypted profile directly using a remembered Web Crypto `CryptoKey`
+   * (Web "Remember me" mode via IndexedDB structured clone).
+   */
+  async authenticateWithKey(profileId: string, key: CryptoKey): Promise<UnlockedSession> {
+    const record = await this.storage.getProfile(profileId);
+    if (!record) {
+      throw new InvalidCredentialsError();
+    }
+    const profile = await decryptProfileData(record.ciphertext, record.iv, key);
+    return {
+      profile,
+      key,
+      envelopeMeta: {
+        id: record.id,
+        usernameSalt: record.usernameSalt,
+        usernameHash: record.usernameHash,
+        keySalt: record.keySalt,
+        iterations: record.iterations,
+      },
+    };
+  }
+
+  /**
+   * Exports the active session's AES-256-GCM key as base64 for sealing inside Android Keystore.
+   */
+  async exportSessionKey(session: UnlockedSession): Promise<string> {
+    return exportEncryptionKey(session.key);
+  }
+
+  /**
+   * Restores an encrypted profile using raw key bytes unlocked from Android Keystore via BiometricPrompt.
+   */
+  async authenticateWithRawKey(profileId: string, rawKeyBase64: string): Promise<UnlockedSession> {
+    const key = await importEncryptionKey(rawKeyBase64, this.extractableKeys);
+    return this.authenticateWithKey(profileId, key);
   }
 
   /**

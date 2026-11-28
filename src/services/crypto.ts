@@ -109,14 +109,20 @@ export async function hashUsername(
 }
 
 /**
- * Derives a non-extractable AES-256-GCM key from the user's password and per-profile salt.
+ * Derives an AES-256-GCM key from the user's password and per-profile salt.
  * Because AES-GCM is authenticated encryption, decrypting with the wrong password
  * automatically fails integrity verification without storing any separate password hash.
+ *
+ * `extractable` defaults to `false` (non-extractable CryptoKey on web, structured-cloned
+ * directly into IndexedDB for "Remember me"). On Android native builds it can be set to
+ * `true` solely so the raw AES key can be sealed inside hardware-backed Android Keystore
+ * for biometric unlock.
  */
 export async function deriveEncryptionKey(
   password: string,
   saltBase64: string,
   iterations = DEFAULT_PBKDF2_ITERATIONS,
+  extractable = false,
 ): Promise<CryptoKey> {
   const cryptoApi = getCrypto();
   const encoder = new TextEncoder();
@@ -138,7 +144,33 @@ export async function deriveEncryptionKey(
     },
     passwordKey,
     { name: 'AES-GCM', length: 256 },
-    false,
+    extractable,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+/**
+ * Exports an extractable AES-256-GCM key as base64 bytes for sealing into Android Keystore.
+ */
+export async function exportEncryptionKey(key: CryptoKey): Promise<string> {
+  const cryptoApi = getCrypto();
+  const raw = await cryptoApi.subtle.exportKey('raw', key);
+  return bytesToBase64(new Uint8Array(raw));
+}
+
+/**
+ * Imports raw base64 AES-256-GCM key bytes (decrypted from Android Keystore via BiometricPrompt).
+ */
+export async function importEncryptionKey(
+  rawKeyBase64: string,
+  extractable = false,
+): Promise<CryptoKey> {
+  const cryptoApi = getCrypto();
+  return cryptoApi.subtle.importKey(
+    'raw',
+    base64ToBytes(rawKeyBase64) as BufferSource,
+    { name: 'AES-GCM', length: 256 },
+    extractable,
     ['encrypt', 'decrypt'],
   );
 }

@@ -17,14 +17,29 @@ import {
   type UserPreferences,
   type UserProfileData,
 } from '../types/models';
+import {
+  createDefaultBiometricService,
+  type BiometricEnrollResult,
+  type BiometricService,
+} from '../services/biometricService';
 import { lookupFoodByBarcode, type FoodLookupResult } from '../services/foodFinder';
 import { ProfileService, type UnlockedSession } from '../services/profileService';
+import {
+  createDefaultDevicePrefsStorage,
+  createDefaultRememberedSessionStorage,
+  type DevicePrefsStorage,
+  type RememberedSessionStorage,
+} from '../services/sessionStorage';
 import { playSoundEffect, type SoundEffectType } from '../services/sound';
 import {
   createDefaultStorageAdapter,
   type StorageAdapter,
 } from '../services/storage/StorageAdapter';
 import { getToday } from '../utils/dates';
+
+export interface AuthOptions {
+  rememberMe?: boolean;
+}
 
 export interface AppContextValue {
   session: UnlockedSession | null;
@@ -34,9 +49,24 @@ export interface AppContextValue {
   today: Date;
   preAuthLanguage: Language;
   setPreAuthLanguage: (lang: Language) => void;
-  createProfile: (username: string, password: string) => Promise<void>;
-  login: (username: string, password: string) => Promise<void>;
+  lastUsername: string | null;
+  isAndroidApp: boolean;
+  biometricAvailable: boolean;
+  biometricEnabledForCurrentUser: boolean;
+  pendingBiometricSetup: boolean;
+  shouldAutoPromptBiometric: boolean;
+  createProfile: (username: string, password: string, options?: AuthOptions) => Promise<void>;
+  login: (username: string, password: string, options?: AuthOptions) => Promise<void>;
   logout: () => void;
+  completeBiometricSetup: (enable: boolean) => Promise<void>;
+  hasBiometricEnrollmentForUsername: (username: string) => Promise<string | null>;
+  loginWithBiometrics: (
+    profileId: string,
+    usernameHint?: string,
+  ) => Promise<{ success: boolean; cancelled: boolean }>;
+  enableBiometricsForCurrentUser: () => Promise<BiometricEnrollResult>;
+  disableBiometricsForCurrentUser: () => Promise<void>;
+  showSoftKeyboard: () => Promise<void>;
   updatePreferences: (partial: Partial<UserPreferences>) => Promise<void>;
   upsertMeal: (dateKey: string, meal: Meal) => Promise<void>;
   deleteMeal: (dateKey: string, mealId: string) => Promise<void>;
@@ -59,6 +89,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 export interface AppProviderProps {
   children: React.ReactNode;
   storageAdapter?: StorageAdapter;
+  devicePrefsStorage?: DevicePrefsStorage;
+  rememberedSessionStorage?: RememberedSessionStorage;
+  biometricService?: BiometricService;
   pbkdf2Iterations?: number;
   todayOverride?: Date;
   lookupBarcodeOverride?: (barcode: string) => Promise<FoodLookupResult>;
@@ -82,13 +115,38 @@ function applyThemeToDocument(theme: ThemeMode): void {
 export function AppProvider({
   children,
   storageAdapter,
+  devicePrefsStorage: devicePrefsOverride,
+  rememberedSessionStorage: rememberedOverride,
+  biometricService: biometricOverride,
   pbkdf2Iterations,
   todayOverride,
   lookupBarcodeOverride,
 }: AppProviderProps) {
+  const biometricService = useMemo(
+    () => biometricOverride ?? createDefaultBiometricService(),
+    [biometricOverride],
+  );
+  const isAndroidApp = biometricService.isAndroidApp();
+
+  const devicePrefs = useMemo(
+    () => devicePrefsOverride ?? createDefaultDevicePrefsStorage(),
+    [devicePrefsOverride],
+  );
+  const rememberedStorage = useMemo(
+    () => rememberedOverride ?? createDefaultRememberedSessionStorage(),
+    [rememberedOverride],
+  );
+
+  // Keys stay non-extractable on Web; on Android native builds they are extractable solely
+  // to seal into hardware-backed Android Keystore when the user activates biometrics.
   const profileService = useMemo(
-    () => new ProfileService(storageAdapter ?? createDefaultStorageAdapter(), pbkdf2Iterations),
-    [storageAdapter, pbkdf2Iterations],
+    () =>
+      new ProfileService(
+        storageAdapter ?? createDefaultStorageAdapter(),
+        pbkdf2Iterations,
+        isAndroidApp,
+      ),
+    [storageAdapter, pbkdf2Iterations, isAndroidApp],
   );
 
   const [session, setSession] = useState<UnlockedSession | null>(null);
@@ -97,6 +155,13 @@ export function AppProvider({
   const [preAuthLanguage, setPreAuthLanguageState] = useState<Language>(
     DEFAULT_PREFERENCES.language,
   );
+  const [lastUsername, setLastUsername] = useState<string | null>(() =>
+    devicePrefs.getLastUsername(),
+  );
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabledForCurrentUser, setBiometricEnabledForCurrentUser] = useState(false);
+  const [pendingBiometricSetup, setPendingBiometricSetup] = useState(false);
+  const [shouldAutoPromptBiometric, setShouldAutoPromptBiometric] = useState(true);
 
   // Refs keep sequential persistence atomic so rapid edits never overwrite each other
   const sessionRef = useRef<UnlockedSession | null>(null);
@@ -110,12 +175,44 @@ export function AppProvider({
     setProfileCount(count);
   }, [profileService]);
 
+  /**
+   * Startup sequence:
+   * 1. Check profile count, last signed-in username, and Android biometric availability.
+   * 2. In Web mode, restore a "Remember me" session from IndexedDB if present.
+   */
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const count = await profileService.getProfileCount();
-        if (active) setProfileCount(count);
+        const [count, bioAvail] = await Promise.all([
+          profileService.getProfileCount(),
+          biometricService.isAvailable(),
+        ]);
+
+        if (!active) return;
+        setProfileCount(count);
+        setBiometricAvailable(bioAvail);
+        setLastUsername(devicePrefs.getLastUsername());
+
+        if (!isAndroidApp && count > 0) {
+          const remembered = await rememberedStorage.load();
+          if (remembered && active) {
+            try {
+              const restored = await profileService.authenticateWithKey(
+                remembered.profileId,
+                remembered.key,
+              );
+              if (active) {
+                sessionRef.current = restored;
+                setSession(restored);
+                devicePrefs.setLastUsername(restored.profile.username);
+                setLastUsername(restored.profile.username);
+              }
+            } catch {
+              await rememberedStorage.clear();
+            }
+          }
+        }
       } finally {
         if (active) setIsInitializing(false);
       }
@@ -123,7 +220,7 @@ export function AppProvider({
     return () => {
       active = false;
     };
-  }, [profileService]);
+  }, [profileService, biometricService, devicePrefs, rememberedStorage, isAndroidApp]);
 
   // Synchronize i18next language with active user's preference or pre-auth language selector
   const activeLanguage = session?.profile.preferences.language ?? preAuthLanguage;
@@ -206,34 +303,188 @@ export function AppProvider({
   );
 
   const createProfile = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string, options?: AuthOptions) => {
       const created = await profileService.createProfile(username, password, {
         language: preAuthLanguage,
       });
       sessionRef.current = created;
       setSession(created);
+      setBiometricEnabledForCurrentUser(false);
       draftMealNamesRef.current.clear();
+
+      devicePrefs.setLastUsername(created.profile.username);
+      setLastUsername(created.profile.username);
+
+      if (!isAndroidApp) {
+        if (options?.rememberMe) {
+          await rememberedStorage.save({
+            profileId: created.profile.id,
+            key: created.key,
+          });
+        } else {
+          await rememberedStorage.clear();
+        }
+      } else if (biometricAvailable) {
+        // Ask the newly registered Android user whether they want biometric login
+        setPendingBiometricSetup(true);
+      }
+
       await refreshProfileCount();
     },
-    [profileService, preAuthLanguage, refreshProfileCount],
+    [
+      profileService,
+      preAuthLanguage,
+      devicePrefs,
+      isAndroidApp,
+      rememberedStorage,
+      biometricAvailable,
+      refreshProfileCount,
+    ],
   );
 
   const login = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string, options?: AuthOptions) => {
       const authenticated = await profileService.authenticate(username, password);
       sessionRef.current = authenticated;
       setSession(authenticated);
+      setPendingBiometricSetup(false);
       draftMealNamesRef.current.clear();
+
+      devicePrefs.setLastUsername(authenticated.profile.username);
+      setLastUsername(authenticated.profile.username);
+
+      if (!isAndroidApp) {
+        if (options?.rememberMe) {
+          await rememberedStorage.save({
+            profileId: authenticated.profile.id,
+            key: authenticated.key,
+          });
+        } else {
+          await rememberedStorage.clear();
+        }
+        setBiometricEnabledForCurrentUser(false);
+      } else {
+        const enrolled = await biometricService.hasEnrollment(authenticated.profile.id);
+        setBiometricEnabledForCurrentUser(enrolled);
+      }
+
       await refreshProfileCount();
     },
-    [profileService, refreshProfileCount],
+    [
+      profileService,
+      devicePrefs,
+      isAndroidApp,
+      rememberedStorage,
+      biometricService,
+      refreshProfileCount,
+    ],
   );
 
   const logout = useCallback(() => {
     sessionRef.current = null;
     setSession(null);
+    setPendingBiometricSetup(false);
+    setBiometricEnabledForCurrentUser(false);
+    // Avoid immediately popping the biometric prompt again after an explicit sign-out
+    setShouldAutoPromptBiometric(false);
     draftMealNamesRef.current.clear();
-  }, []);
+    void rememberedStorage.clear();
+  }, [rememberedStorage]);
+
+  const enableBiometricsForCurrentUser = useCallback(async (): Promise<BiometricEnrollResult> => {
+    const active = sessionRef.current;
+    if (!active || !isAndroidApp || !biometricAvailable) {
+      return { enrolled: false, cancelled: false };
+    }
+    const rawKey = await profileService.exportSessionKey(active);
+    const result = await biometricService.enroll(
+      active.profile.id,
+      rawKey,
+      i18n.t('auth.biometricEnrollTitle'),
+      i18n.t('auth.biometricEnrollSubtitle', { username: active.profile.username }),
+      i18n.t('common.cancel'),
+    );
+    if (result.enrolled) {
+      setBiometricEnabledForCurrentUser(true);
+    }
+    return result;
+  }, [isAndroidApp, biometricAvailable, profileService, biometricService]);
+
+  const disableBiometricsForCurrentUser = useCallback(async (): Promise<void> => {
+    const active = sessionRef.current;
+    if (!active || !isAndroidApp) return;
+    await biometricService.unenroll(active.profile.id);
+    setBiometricEnabledForCurrentUser(false);
+  }, [isAndroidApp, biometricService]);
+
+  const completeBiometricSetup = useCallback(
+    async (enable: boolean) => {
+      if (enable) {
+        await enableBiometricsForCurrentUser();
+      }
+      setPendingBiometricSetup(false);
+    },
+    [enableBiometricsForCurrentUser],
+  );
+
+  const hasBiometricEnrollmentForUsername = useCallback(
+    async (username: string): Promise<string | null> => {
+      if (!isAndroidApp || !biometricAvailable || !username.trim()) {
+        return null;
+      }
+      const profileId = await profileService.findProfileIdByUsername(username);
+      if (!profileId) return null;
+      const enrolled = await biometricService.hasEnrollment(profileId);
+      return enrolled ? profileId : null;
+    },
+    [isAndroidApp, biometricAvailable, profileService, biometricService],
+  );
+
+  const loginWithBiometrics = useCallback(
+    async (
+      profileId: string,
+      usernameHint?: string,
+    ): Promise<{ success: boolean; cancelled: boolean }> => {
+      if (!isAndroidApp || !biometricAvailable) {
+        return { success: false, cancelled: false };
+      }
+
+      const unlockResult = await biometricService.unlock(
+        profileId,
+        i18n.t('auth.biometricPromptTitle'),
+        usernameHint ? i18n.t('auth.biometricPromptSubtitle', { username: usernameHint }) : undefined,
+        i18n.t('auth.biometricUsePassword'),
+      );
+
+      if (unlockResult.cancelled || !unlockResult.secret) {
+        return { success: false, cancelled: unlockResult.cancelled };
+      }
+
+      try {
+        const authenticated = await profileService.authenticateWithRawKey(
+          profileId,
+          unlockResult.secret,
+        );
+        sessionRef.current = authenticated;
+        setSession(authenticated);
+        setBiometricEnabledForCurrentUser(true);
+        setPendingBiometricSetup(false);
+        draftMealNamesRef.current.clear();
+        devicePrefs.setLastUsername(authenticated.profile.username);
+        setLastUsername(authenticated.profile.username);
+        return { success: true, cancelled: false };
+      } catch {
+        // Stored key no longer decrypts this profile; clear stale enrollment
+        await biometricService.unenroll(profileId);
+        return { success: false, cancelled: false };
+      }
+    },
+    [isAndroidApp, biometricAvailable, biometricService, profileService, devicePrefs],
+  );
+
+  const showSoftKeyboard = useCallback(async () => {
+    await biometricService.showSoftKeyboard();
+  }, [biometricService]);
 
   const updatePreferences = useCallback(
     async (partial: Partial<UserPreferences>) => {
@@ -424,9 +675,21 @@ export function AppProvider({
       today,
       preAuthLanguage,
       setPreAuthLanguage,
+      lastUsername,
+      isAndroidApp,
+      biometricAvailable,
+      biometricEnabledForCurrentUser,
+      pendingBiometricSetup,
+      shouldAutoPromptBiometric,
       createProfile,
       login,
       logout,
+      completeBiometricSetup,
+      hasBiometricEnrollmentForUsername,
+      loginWithBiometrics,
+      enableBiometricsForCurrentUser,
+      disableBiometricsForCurrentUser,
+      showSoftKeyboard,
       updatePreferences,
       upsertMeal,
       deleteMeal,
@@ -445,9 +708,21 @@ export function AppProvider({
       today,
       preAuthLanguage,
       setPreAuthLanguage,
+      lastUsername,
+      isAndroidApp,
+      biometricAvailable,
+      biometricEnabledForCurrentUser,
+      pendingBiometricSetup,
+      shouldAutoPromptBiometric,
       createProfile,
       login,
       logout,
+      completeBiometricSetup,
+      hasBiometricEnrollmentForUsername,
+      loginWithBiometrics,
+      enableBiometricsForCurrentUser,
+      disableBiometricsForCurrentUser,
+      showSoftKeyboard,
       updatePreferences,
       upsertMeal,
       deleteMeal,
