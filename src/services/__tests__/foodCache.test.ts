@@ -154,4 +154,22 @@ describe('foodCache service', () => {
     expect(effective[0].name).toBe('Apfel');
     expect(effective[0].source).toBe('manual');
   });
+
+  it('decodes any HTML entities before saving to or reading from cache', () => {
+    const portion: FoodPortion = {
+      id: 'p1',
+      name: 'Bio &quot;Knusper&quot; Flocken',
+      barcode: '4008400404127',
+      brand: 'B&auml;cker &amp; Co',
+      servingSize: '1&nbsp;Riegel (40 g)',
+      unit: '100g',
+      amount: 100,
+      nutrientsPerUnit: { calories: 350, carbs: 60, proteins: 12, fats: 5 },
+    };
+
+    const cache = upsertFoodCacheFromPortion([], portion, '2026-11-29T12:00:00Z');
+    expect(cache[0].name).toBe('Bio "Knusper" Flocken');
+    expect(cache[0].brand).toBe('Bäcker & Co');
+    expect(cache[0].servingSize).toBe('1 Riegel (40 g)');
+  });
 });

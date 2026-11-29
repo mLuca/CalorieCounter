@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Loader2, PenLine, ScanBarcode, Trash2 } from 'lucide-react';
+import { Check, Loader2, PenLine, ScanBarcode, Search, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
 import { searchCachedFoods } from '../services/foodCache';
-import type { FoodLookupResult } from '../services/foodFinder';
+import {
+  FoodLookupNetworkError,
+  FoodLookupServiceUnavailableError,
+  FoodLookupTimeoutError,
+  FoodNotFoundError,
+  type FoodLookupResult,
+} from '../services/foodFinder';
 import {
   calculatePortionTotals,
   convertNutrientsBetweenUnits,
@@ -35,20 +41,28 @@ function parseDecimalInput(raw: string): number {
 }
 
 /**
+ * Formats an Open Food Facts search result label as `<Name> (<Brand>)` when a brand exists.
+ */
+function formatSearchResultTitle(item: FoodLookupResult): string {
+  return item.brand ? `${item.name} (${item.brand})` : item.name;
+}
+
+/**
  * Food Portion Page (`food-portion-page`).
  *
  * - Preconfigures from Open Food Facts (`location.state.prefill`), an existing portion,
  *   or starts empty with `100g` preselected.
- * - For barcode-identified items:
+ * - Provides a database search button beside the food name input that queries Open Food
+ *   Facts with the typed text and shows a scrollable overlay list (`Name (Brand)`).
+ *   Pressing Back/Escape closes the overlay while leaving the page state intact.
+ * - For barcode/database-identified items:
  *   - If Open Food Facts provides Portion/serving data, `Portion` is preselected.
  *   - If Open Food Facts has no Portion/serving data, `100g` is preselected and the
  *     `Portion` button is deactivated functionally and visibly.
- * - Typing a food name shows a substring-matched autocomplete dropdown of locally cached
- *   foods. Selecting a barcode-sourced cached item re-queries Open Food Facts for fresh
- *   nutrients (falling back to cached values if offline); selecting a manual cached item
- *   fills the last-saved nutrient values directly.
- * - Automatically saves changes whenever the user leaves the page.
- * - Provides a trashbin button with confirmation dialog to delete and go back.
+ * - Changes are ONLY saved when the user presses the **Apply** button at the bottom.
+ *   Exiting without Apply discards edits (and creates no meal when entered via `+`).
+ * - When editing an existing food item and clearing its name, highlights the name input
+ *   with a red border + red placeholder message and deactivates Apply.
  */
 export function FoodPortionPage() {
   const { t } = useTranslation();
@@ -60,6 +74,7 @@ export function FoodPortionPage() {
     today,
     cachedFoods,
     lookupBarcode,
+    searchFoods,
     upsertPortion,
     deletePortion,
     getDraftMealName,
@@ -115,19 +130,29 @@ export function FoodPortionPage() {
     String(initialNutrients.proteins),
   );
   const [fatsInput, setFatsInput] = useState<string>(() => String(initialNutrients.fats));
+
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [refreshingFromDb, setRefreshingFromDb] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
 
-  // Barcode items without database portion data disable the `Portion` unit functionally & visibly
-  const isPortionDisabled = Boolean(barcode) && !dbNutrientsPerPortion;
+  // Database search overlay state (does not mutate FoodPortionPage form state until an item is chosen)
+  const [searchOverlayOpen, setSearchOverlayOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [selectingBarcode, setSelectingBarcode] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchResults, setSearchResults] = useState<FoodLookupResult[]>([]);
+  const searchRequestIdRef = useRef(0);
 
-  // Track dirty/deleted state via refs so unmount cleanup always reads fresh values
-  const dirtyRef = useRef<boolean>(Boolean(existingPortion || prefill));
-  const deletedRef = useRef<boolean>(false);
-  const savedOnExitRef = useRef<boolean>(false);
   const nameFieldWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  const trimmedName = name.trim();
+  const isNameEmpty = trimmedName.length === 0;
+  // When editing an existing food item and clearing its name, highlight error state visibly
+  const showExistingNameError = Boolean(existingPortion) && isNameEmpty;
+  const isApplyDisabled = isNameEmpty || refreshingFromDb;
+  // Barcode/DB items without database portion data disable `Portion` functionally & visibly
+  const isPortionDisabled = Boolean(barcode) && !dbNutrientsPerPortion;
 
   const suggestions = useMemo(
     () => searchCachedFoods(cachedFoods, name),
@@ -149,10 +174,38 @@ export function FoodPortionPage() {
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [suggestionsOpen]);
 
+  const handleCloseSearchOverlay = useCallback(() => {
+    searchRequestIdRef.current += 1;
+    setSearchOverlayOpen(false);
+    setSearchLoading(false);
+    setSelectingBarcode(null);
+  }, []);
+
+  // Close search results overlay on Escape key (desktop) and lock background page scrolling
+  useEffect(() => {
+    if (!searchOverlayOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        handleCloseSearchOverlay();
+      }
+    };
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [searchOverlayOpen, handleCloseSearchOverlay]);
+
   const buildCurrentPortion = useCallback((): FoodPortion => {
     return {
       id: resolvedPortionId,
-      name: name.trim() || t('portion.untitledFood'),
+      name: trimmedName,
       barcode,
       brand,
       unit,
@@ -169,8 +222,7 @@ export function FoodPortionPage() {
     };
   }, [
     resolvedPortionId,
-    name,
-    t,
+    trimmedName,
     barcode,
     brand,
     unit,
@@ -184,39 +236,15 @@ export function FoodPortionPage() {
     dbNutrientsPerPortion,
   ]);
 
-  const latestPortionRef = useRef<FoodPortion>(buildCurrentPortion());
-  useEffect(() => {
-    latestPortionRef.current = buildCurrentPortion();
-  }, [buildCurrentPortion]);
-
-  const persistIfNeeded = useCallback(() => {
-    if (deletedRef.current || savedOnExitRef.current) return;
-    if (!dirtyRef.current && !existingPortion) return;
-    savedOnExitRef.current = true;
-    void upsertPortion(
-      dateKey,
-      resolvedMealId,
-      latestPortionRef.current,
-      getDraftMealName(resolvedMealId),
-    );
-  }, [dateKey, resolvedMealId, upsertPortion, getDraftMealName, existingPortion]);
-
-  // Auto-save whenever the user navigates away (browser back, route change, or Back button)
-  useEffect(() => {
-    return () => {
-      persistIfNeeded();
-    };
-  }, [persistIfNeeded]);
-
+  // Exiting without pressing Apply discards unsaved changes and navigates back to add-meal-page
   const handleBack = useCallback(() => {
-    persistIfNeeded();
-    if (!deletedRef.current && dirtyRef.current) {
-      playSound('save');
-    }
+    playSound('click');
     navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
-  }, [persistIfNeeded, playSound, navigate, dateKey, resolvedMealId]);
+  }, [playSound, navigate, dateKey, resolvedMealId]);
 
+  // LIFO hardware back registration: page handler first, then search overlay on top when open
   useHardwareBackButton(handleBack, true);
+  useHardwareBackButton(handleCloseSearchOverlay, searchOverlayOpen);
 
   if (!profile) return null;
 
@@ -231,6 +259,124 @@ export function FoodPortionPage() {
   };
 
   /**
+   * Populates form fields from a fresh Open Food Facts product (from search or barcode refresh).
+   */
+  const applyDatabaseProduct = (product: FoodLookupResult) => {
+    setName(product.name);
+    setBarcode(product.barcode);
+    setBrand(product.brand);
+    setServingSize(product.servingSize);
+    setDbNutrientsPer100g(product.nutrientsPer100g);
+    setDbNutrientsPerPortion(product.nutrientsPerPortion);
+
+    if (product.nutrientsPerPortion) {
+      setUnit('portion');
+      setAmountInput('1');
+      applyNutrientInputs(product.nutrientsPerPortion);
+    } else {
+      setUnit('100g');
+      setAmountInput('100');
+      applyNutrientInputs(product.nutrientsPer100g);
+    }
+  };
+
+  /**
+   * Maps lookup/search failures to an accurate user-facing error message rather than
+   * blaming the user's internet connection for HTTP 503/429 server outages or timeouts.
+   */
+  const describeSearchError = (error: unknown): string => {
+    if (error instanceof FoodLookupServiceUnavailableError) {
+      return error.status
+        ? t('portion.searchErrorServiceUnavailable', { status: error.status })
+        : t('portion.searchErrorServiceUnavailableGeneric');
+    }
+    if (error instanceof FoodLookupTimeoutError) {
+      return t('portion.searchErrorTimeout');
+    }
+    if (error instanceof FoodLookupNetworkError) {
+      return error.isOffline ? t('portion.searchErrorOffline') : t('portion.searchError');
+    }
+    return t('portion.searchErrorUnexpected');
+  };
+
+  const handleOpenDatabaseSearch = async () => {
+    if (!trimmedName || searchLoading) return;
+    setSuggestionsOpen(false);
+    setRefreshNotice(null);
+    setSearchError(null);
+    setSelectingBarcode(null);
+    setSearchResults([]);
+    setSearchOverlayOpen(true);
+    setSearchLoading(true);
+    playSound('click');
+
+    const requestId = ++searchRequestIdRef.current;
+    try {
+      const results = await searchFoods(trimmedName);
+      if (searchRequestIdRef.current !== requestId) return;
+      setSearchResults(results);
+    } catch (err) {
+      if (searchRequestIdRef.current !== requestId) return;
+      setSearchError(describeSearchError(err));
+      playSound('error');
+    } finally {
+      if (searchRequestIdRef.current === requestId) {
+        setSearchLoading(false);
+      }
+    }
+  };
+
+  /**
+   * Applies a selected search result. When Search-a-licious returned a lightweight match
+   * without `nutriments` (`nutrientsLoaded === false`), fetches full nutrition & serving
+   * info via `/api/v2/product/{barcode}` while keeping the underlying page state intact
+   * so pressing Back during loading still restores the exact previous state.
+   */
+  const handleSelectSearchResult = async (product: FoodLookupResult) => {
+    if (selectingBarcode) return;
+
+    if (product.nutrientsLoaded !== false) {
+      applyDatabaseProduct(product);
+      setSearchOverlayOpen(false);
+      setRefreshNotice(null);
+      playSound('scan');
+      return;
+    }
+
+    setSearchError(null);
+    setSelectingBarcode(product.barcode);
+    const requestId = ++searchRequestIdRef.current;
+
+    try {
+      const detailed = await lookupBarcode(product.barcode);
+      if (searchRequestIdRef.current !== requestId) return;
+      applyDatabaseProduct({
+        ...detailed,
+        name: detailed.name || product.name,
+        brand: detailed.brand ?? product.brand,
+      });
+      setSearchOverlayOpen(false);
+      setRefreshNotice(null);
+      playSound('scan');
+    } catch (err) {
+      if (searchRequestIdRef.current !== requestId) return;
+      if (err instanceof FoodNotFoundError) {
+        applyDatabaseProduct(product);
+        setSearchOverlayOpen(false);
+        setRefreshNotice(null);
+        playSound('click');
+        return;
+      }
+      setSearchError(describeSearchError(err));
+      playSound('error');
+    } finally {
+      if (searchRequestIdRef.current === requestId) {
+        setSelectingBarcode(null);
+      }
+    }
+  };
+
+  /**
    * Populates the form when a cached food item is chosen from the substring dropdown:
    * - Barcode-cached items re-query Open Food Facts for up-to-date nutrients first,
    *   preselecting `Portion` if portion data is returned (or `100g` with `Portion`
@@ -240,7 +386,6 @@ export function FoodPortionPage() {
   const handleSelectCachedFood = async (item: CachedFoodItem) => {
     setSuggestionsOpen(false);
     setRefreshNotice(null);
-    dirtyRef.current = true;
 
     if (item.source === 'barcode' && item.barcode) {
       setName(item.name);
@@ -250,22 +395,7 @@ export function FoodPortionPage() {
 
       try {
         const fresh = await lookupBarcode(item.barcode);
-        setName(fresh.name);
-        setBarcode(fresh.barcode);
-        setBrand(fresh.brand);
-        setServingSize(fresh.servingSize);
-        setDbNutrientsPer100g(fresh.nutrientsPer100g);
-        setDbNutrientsPerPortion(fresh.nutrientsPerPortion);
-
-        if (fresh.nutrientsPerPortion) {
-          setUnit('portion');
-          setAmountInput('1');
-          applyNutrientInputs(fresh.nutrientsPerPortion);
-        } else {
-          setUnit('100g');
-          setAmountInput('100');
-          applyNutrientInputs(fresh.nutrientsPer100g);
-        }
+        applyDatabaseProduct(fresh);
         playSound('scan');
       } catch {
         // Offline / lookup failed -> use locally cached values so tracking stays uninterrupted
@@ -307,8 +437,6 @@ export function FoodPortionPage() {
     if (nextUnit === unit) return;
     if (nextUnit === 'portion' && isPortionDisabled) return;
 
-    dirtyRef.current = true;
-
     let nextNutrients: NutrientProfile;
     if (nextUnit === 'portion' && dbNutrientsPerPortion) {
       nextNutrients = { ...dbNutrientsPerPortion };
@@ -334,8 +462,19 @@ export function FoodPortionPage() {
     playSound('click');
   };
 
+  const handleApply = async () => {
+    if (isApplyDisabled) return;
+    await upsertPortion(
+      dateKey,
+      resolvedMealId,
+      buildCurrentPortion(),
+      getDraftMealName(resolvedMealId),
+    );
+    playSound('save');
+    navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
+  };
+
   const handleConfirmDelete = async () => {
-    deletedRef.current = true;
     setDeleteDialogOpen(false);
     if (existingPortion) {
       await deletePortion(dateKey, resolvedMealId, resolvedPortionId);
@@ -368,12 +507,8 @@ export function FoodPortionPage() {
         </button>
       }
     >
-      <p className="mb-4 text-xs text-slate-500 dark:text-slate-400">
-        {t('portion.autoSaveHint')}
-      </p>
-
       <div className="space-y-4">
-        {/* Name, substring autocomplete dropdown & barcode metadata */}
+        {/* Name, database search button, substring autocomplete dropdown & barcode metadata */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div ref={nameFieldWrapperRef} className="relative">
             <label
@@ -382,30 +517,51 @@ export function FoodPortionPage() {
             >
               {t('portion.nameLabel')}
             </label>
-            <input
-              id="portion-name"
-              type="text"
-              autoComplete="off"
-              role="combobox"
-              aria-expanded={suggestionsOpen && suggestions.length > 0}
-              aria-autocomplete="list"
-              aria-controls="food-cache-suggestions"
-              value={name}
-              onFocus={() => {
-                if (name.trim().length > 0) setSuggestionsOpen(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') setSuggestionsOpen(false);
-              }}
-              onChange={(e) => {
-                dirtyRef.current = true;
-                setRefreshNotice(null);
-                setName(e.target.value);
-                setSuggestionsOpen(e.target.value.trim().length > 0);
-              }}
-              placeholder={t('portion.namePlaceholder')}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
+            <div className="mt-1.5 flex items-center gap-2">
+              <input
+                id="portion-name"
+                type="text"
+                autoComplete="off"
+                role="combobox"
+                aria-expanded={suggestionsOpen && suggestions.length > 0}
+                aria-autocomplete="list"
+                aria-controls="food-cache-suggestions"
+                aria-invalid={showExistingNameError}
+                value={name}
+                onFocus={() => {
+                  if (name.trim().length > 0) setSuggestionsOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setSuggestionsOpen(false);
+                }}
+                onChange={(e) => {
+                  setRefreshNotice(null);
+                  setName(e.target.value);
+                  setSuggestionsOpen(e.target.value.trim().length > 0);
+                }}
+                placeholder={
+                  showExistingNameError
+                    ? t('portion.nameRequiredPlaceholder')
+                    : t('portion.namePlaceholder')
+                }
+                className={`min-w-0 flex-1 rounded-xl border bg-white px-3.5 py-2.5 text-sm outline-none focus:ring-2 dark:bg-slate-950 ${
+                  showExistingNameError
+                    ? 'border-rose-500 text-rose-600 placeholder:text-rose-500 focus:border-rose-500 focus:ring-rose-500/20 dark:border-rose-500 dark:text-rose-400 dark:placeholder:text-rose-400'
+                    : 'border-slate-300 text-slate-900 focus:border-emerald-500 focus:ring-emerald-500/20 dark:border-slate-700 dark:text-slate-100'
+                }`}
+              />
+
+              <button
+                type="button"
+                disabled={isNameEmpty || searchLoading}
+                onClick={() => void handleOpenDatabaseSearch()}
+                aria-label={t('portion.searchDatabase')}
+                title={t('portion.searchDatabase')}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+              >
+                <Search className="h-5 w-5" />
+              </button>
+            </div>
 
             {suggestionsOpen && suggestions.length > 0 && (
               <ul
@@ -532,10 +688,7 @@ export function FoodPortionPage() {
               min="0"
               step={unit === '100g' ? '1' : '0.25'}
               value={amountInput}
-              onChange={(e) => {
-                dirtyRef.current = true;
-                setAmountInput(e.target.value);
-              }}
+              onChange={(e) => setAmountInput(e.target.value)}
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
@@ -561,10 +714,7 @@ export function FoodPortionPage() {
                 min="0"
                 step="0.1"
                 value={caloriesInput}
-                onChange={(e) => {
-                  dirtyRef.current = true;
-                  setCaloriesInput(e.target.value);
-                }}
+                onChange={(e) => setCaloriesInput(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -582,10 +732,7 @@ export function FoodPortionPage() {
                 min="0"
                 step="0.1"
                 value={carbsInput}
-                onChange={(e) => {
-                  dirtyRef.current = true;
-                  setCarbsInput(e.target.value);
-                }}
+                onChange={(e) => setCarbsInput(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -603,10 +750,7 @@ export function FoodPortionPage() {
                 min="0"
                 step="0.1"
                 value={proteinsInput}
-                onChange={(e) => {
-                  dirtyRef.current = true;
-                  setProteinsInput(e.target.value);
-                }}
+                onChange={(e) => setProteinsInput(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -624,10 +768,7 @@ export function FoodPortionPage() {
                 min="0"
                 step="0.1"
                 value={fatsInput}
-                onChange={(e) => {
-                  dirtyRef.current = true;
-                  setFatsInput(e.target.value);
-                }}
+                onChange={(e) => setFatsInput(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -659,7 +800,132 @@ export function FoodPortionPage() {
             </span>
           </div>
         </section>
+
+        {/* Explicit Apply button (the only way changes are saved) */}
+        <button
+          type="button"
+          disabled={isApplyDisabled}
+          aria-disabled={isApplyDisabled}
+          onClick={() => void handleApply()}
+          className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold shadow-sm transition ${
+            isApplyDisabled
+              ? 'cursor-not-allowed bg-slate-200 text-slate-400 dark:bg-slate-800 dark:text-slate-600'
+              : 'bg-emerald-600 text-white hover:bg-emerald-700'
+          }`}
+        >
+          <Check className="h-4 w-4" />
+          {t('portion.applyButton')}
+        </button>
       </div>
+
+      {/* Scrollable Open Food Facts search result overlay */}
+      {searchOverlayOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="food-search-overlay-title"
+          data-testid="food-search-overlay"
+          className="fixed inset-0 z-40 flex items-center justify-center overscroll-none bg-slate-950/65 p-4 backdrop-blur-xs"
+        >
+          <div className="flex max-h-[80dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <h2
+                  id="food-search-overlay-title"
+                  className="truncate text-base font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  {t('portion.searchResultsTitle')}
+                </h2>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                  „{trimmedName}“
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseSearchOverlay}
+                aria-label={t('common.close')}
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div
+              data-testid="food-search-scroll-container"
+              className="flex-1 overflow-y-auto overscroll-contain p-3"
+            >
+              {searchLoading ? (
+                <div className="flex items-center justify-center gap-2.5 py-12 text-sm text-slate-600 dark:text-slate-300">
+                  <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+                  <span>{t('portion.searchingDatabase')}</span>
+                </div>
+              ) : (
+                <>
+                  {searchError && (
+                    <div
+                      role="alert"
+                      className="m-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
+                    >
+                      {searchError}
+                    </div>
+                  )}
+
+                  {searchResults.length === 0 ? (
+                    !searchError && (
+                      <p className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
+                        {t('portion.searchNoResults')}
+                      </p>
+                    )
+                  ) : (
+                    <ul
+                      className="divide-y divide-slate-100 dark:divide-slate-800"
+                      data-testid="food-search-results"
+                    >
+                      {searchResults.map((result) => {
+                        const isSelectingThis = selectingBarcode === result.barcode;
+                        const showCaloriesPreview = result.nutrientsLoaded !== false;
+                        return (
+                          <li key={result.barcode}>
+                            <button
+                              type="button"
+                              disabled={Boolean(selectingBarcode)}
+                              onClick={() => void handleSelectSearchResult(result)}
+                              className="flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left transition hover:bg-emerald-50 disabled:opacity-60 dark:hover:bg-emerald-950/40"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                                  {formatSearchResultTitle(result)}
+                                </p>
+                                {(result.servingSize || showCaloriesPreview) && (
+                                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                    {result.servingSize
+                                      ? t('portion.servingSizeBadge', { size: result.servingSize })
+                                      : ''}
+                                    {result.servingSize && showCaloriesPreview ? ' · ' : ''}
+                                    {showCaloriesPreview
+                                      ? `${Math.round(result.nutrientsPer100g.calories)} ${t('common.kcal')} / 100 g`
+                                      : ''}
+                                  </p>
+                                )}
+                              </div>
+                              {isSelectingThis && (
+                                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                  {t('portion.loadingProductDetails')}
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={deleteDialogOpen}

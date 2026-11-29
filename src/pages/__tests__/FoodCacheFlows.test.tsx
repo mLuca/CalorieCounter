@@ -73,8 +73,8 @@ describe('Food cache & autocomplete dropdown on food-portion-page', () => {
     await user.clear(fatInput);
     await user.type(fatInput, '7');
 
-    // Auto-save back to add-meal-page
-    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    // Save via Apply button back to add-meal-page
+    await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
     await waitFor(() => {
       expect(screen.getByText('Bio Haferflocken')).toBeInTheDocument();
     });
@@ -104,7 +104,7 @@ describe('Food cache & autocomplete dropdown on food-portion-page', () => {
     await user.clear(protInput2);
     await user.type(protInput2, '16');
 
-    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
     await waitFor(() => {
       expect(screen.getAllByText('Bio Haferflocken')).toHaveLength(2);
     });
@@ -159,8 +159,8 @@ describe('Food cache & autocomplete dropdown on food-portion-page', () => {
     });
     expect(screen.getByLabelText(/kalorien|calories/i)).toHaveValue(64);
 
-    // Auto-save back to add-meal-page
-    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    // Save via Apply back to add-meal-page
+    await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
     await waitFor(() => {
       expect(screen.getByText('Alpen Vollmilch')).toBeInTheDocument();
     });
@@ -179,8 +179,8 @@ describe('Food cache & autocomplete dropdown on food-portion-page', () => {
     expect(lookupMock).toHaveBeenCalledTimes(2);
     expect(lookupMock).toHaveBeenNthCalledWith(2, '4008400404127');
 
-    // Leave to save updated barcode values into cache
-    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    // Save updated barcode values into cache via Apply
+    await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
     await waitFor(() => {
       expect(screen.getAllByText('Alpen Vollmilch')).toHaveLength(2);
     });
@@ -248,7 +248,7 @@ describe('Food cache & autocomplete dropdown on food-portion-page', () => {
     await user.click(portionRadio);
     expect(screen.getByLabelText(/kalorien|calories/i)).toHaveValue(180);
 
-    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
     await waitFor(() => {
       expect(screen.getByText('Protein Riegel')).toBeInTheDocument();
     });

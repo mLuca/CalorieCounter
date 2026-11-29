@@ -32,7 +32,11 @@ import {
   type BiometricService,
 } from '../services/biometricService';
 import { ExitBackToast } from '../components/ExitBackToast';
-import { lookupFoodByBarcode, type FoodLookupResult } from '../services/foodFinder';
+import {
+  lookupFoodByBarcode,
+  searchFoodsByQuery,
+  type FoodLookupResult,
+} from '../services/foodFinder';
 import { ProfileService, type UnlockedSession } from '../services/profileService';
 import {
   createDefaultDevicePrefsStorage,
@@ -91,6 +95,7 @@ export interface AppContextValue {
   setDraftMealName: (mealId: string, name: string) => void;
   clearDraftMealName: (mealId: string) => void;
   lookupBarcode: (barcode: string) => Promise<FoodLookupResult>;
+  searchFoods: (query: string) => Promise<FoodLookupResult[]>;
   cachedFoods: CachedFoodItem[];
   playSound: (effect: SoundEffectType) => void;
   registerBackHandler: (handlerRef: React.MutableRefObject<() => void>) => () => void;
@@ -109,6 +114,7 @@ export interface AppProviderProps {
   pbkdf2Iterations?: number;
   todayOverride?: Date;
   lookupBarcodeOverride?: (barcode: string) => Promise<FoodLookupResult>;
+  searchFoodsOverride?: (query: string) => Promise<FoodLookupResult[]>;
 }
 
 /**
@@ -137,6 +143,7 @@ export function AppProvider({
   pbkdf2Iterations,
   todayOverride,
   lookupBarcodeOverride,
+  searchFoodsOverride,
 }: AppProviderProps) {
   const biometricService = useMemo(
     () => biometricOverride ?? createDefaultBiometricService(),
@@ -709,6 +716,16 @@ export function AppProvider({
     [lookupBarcodeOverride],
   );
 
+  const searchFoods = useCallback(
+    (query: string) => {
+      if (searchFoodsOverride) {
+        return searchFoodsOverride(query);
+      }
+      return searchFoodsByQuery(query);
+    },
+    [searchFoodsOverride],
+  );
+
   const cachedFoods = useMemo(
     () => (session?.profile ? getEffectiveFoodCache(session.profile) : []),
     [session?.profile],
@@ -838,6 +855,7 @@ export function AppProvider({
       setDraftMealName,
       clearDraftMealName,
       lookupBarcode,
+      searchFoods,
       cachedFoods,
       playSound,
       registerBackHandler,
@@ -873,6 +891,7 @@ export function AppProvider({
       setDraftMealName,
       clearDraftMealName,
       lookupBarcode,
+      searchFoods,
       cachedFoods,
       playSound,
       registerBackHandler,

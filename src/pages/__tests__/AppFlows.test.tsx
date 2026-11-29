@@ -117,15 +117,15 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.type(amountInput, '150');
     expect(screen.getByTestId('portion-computed-calories')).toHaveTextContent('540 kcal');
 
-    // Leave food-portion-page -> auto-saves!
-    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    // Save via Apply button back to add-meal-page
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
 
     await waitFor(() => {
       expect(screen.getByText('Bio Haferflocken')).toBeInTheDocument();
     });
     expect(screen.getByTestId('meal-total-calories')).toHaveTextContent('540 kcal');
 
-    // 3. Add a second manual portion using '+' icon, switch unit to 'Portion', enter recipe macros, auto-save on leave
+    // 3. Add a second manual portion using '+' icon, switch unit to 'Portion', enter recipe macros, save via Apply
     await user.click(screen.getByRole('button', { name: 'Manuell hinzufügen' }));
     await user.type(screen.getByLabelText('Lebensmittelname'), 'Honig');
     await user.click(screen.getByRole('radio', { name: 'Portion' }));
@@ -137,7 +137,7 @@ describe('CalorieCounter end-to-end feature flows', () => {
     const calInput = screen.getByLabelText('Kalorien (kcal)');
     await user.clear(calInput);
     await user.type(calInput, '60');
-    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
 
     await waitFor(() => {
       expect(screen.getByText('Honig')).toBeInTheDocument();
@@ -224,8 +224,8 @@ describe('CalorieCounter end-to-end feature flows', () => {
     const cals1 = screen.getByLabelText('Calories (kcal)');
     await user.clear(cals1);
     await user.type(cals1, '500');
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await user.click(await screen.findByRole('button', { name: 'Done' }));
 
     // Navigate to previous day (Nov 26) and log 1400 kcal (over limit -> red)
     await user.click(await screen.findByRole('button', { name: 'Previous day' }));
@@ -238,8 +238,8 @@ describe('CalorieCounter end-to-end feature flows', () => {
     const cals2 = screen.getByLabelText('Calories (kcal)');
     await user.clear(cals2);
     await user.type(cals2, '1400');
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await user.click(await screen.findByRole('button', { name: 'Done' }));
 
     // Open calendar page
     await user.click(await screen.findByRole('button', { name: 'Open calendar' }));

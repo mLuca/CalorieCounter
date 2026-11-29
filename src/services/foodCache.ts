@@ -3,6 +3,7 @@ import type {
   FoodPortion,
   UserProfileData,
 } from '../types/models';
+import { decodeHtmlEntities } from './foodFinder';
 
 const IGNORED_PLACEHOLDER_NAMES = new Set([
   'unbenanntes lebensmittel',
@@ -41,17 +42,17 @@ export function upsertFoodCacheFromPortion(
     return existingCache ? [...existingCache] : [];
   }
 
-  const trimmedName = portion.name.trim();
+  const trimmedName = decodeHtmlEntities(portion.name);
   const isBarcode = Boolean(portion.barcode && portion.barcode.trim());
   const nextItem: CachedFoodItem = {
     key,
     name: trimmedName,
     source: isBarcode ? 'barcode' : 'manual',
     barcode: isBarcode ? portion.barcode?.trim() : undefined,
-    brand: portion.brand?.trim() || undefined,
+    brand: decodeHtmlEntities(portion.brand) || undefined,
     unit: portion.unit,
     nutrientsPerUnit: { ...portion.nutrientsPerUnit },
-    servingSize: portion.servingSize,
+    servingSize: decodeHtmlEntities(portion.servingSize) || undefined,
     dbNutrientsPer100g: portion.dbNutrientsPer100g ? { ...portion.dbNutrientsPer100g } : undefined,
     dbNutrientsPerPortion: portion.dbNutrientsPerPortion
       ? { ...portion.dbNutrientsPerPortion }
@@ -85,13 +86,13 @@ export function getEffectiveFoodCache(profile: UserProfileData): CachedFoodItem[
         const isBarcode = Boolean(portion.barcode && portion.barcode.trim());
         map.set(key, {
           key,
-          name: portion.name.trim(),
+          name: decodeHtmlEntities(portion.name),
           source: isBarcode ? 'barcode' : 'manual',
           barcode: isBarcode ? portion.barcode?.trim() : undefined,
-          brand: portion.brand?.trim() || undefined,
+          brand: decodeHtmlEntities(portion.brand) || undefined,
           unit: portion.unit,
           nutrientsPerUnit: { ...portion.nutrientsPerUnit },
-          servingSize: portion.servingSize,
+          servingSize: decodeHtmlEntities(portion.servingSize) || undefined,
           dbNutrientsPer100g: portion.dbNutrientsPer100g
             ? { ...portion.dbNutrientsPer100g }
             : undefined,
@@ -105,7 +106,12 @@ export function getEffectiveFoodCache(profile: UserProfileData): CachedFoodItem[
   }
 
   for (const item of profile.foodCache ?? []) {
-    map.set(item.key, item);
+    map.set(item.key, {
+      ...item,
+      name: decodeHtmlEntities(item.name),
+      brand: decodeHtmlEntities(item.brand) || undefined,
+      servingSize: decodeHtmlEntities(item.servingSize) || undefined,
+    });
   }
 
   return Array.from(map.values());

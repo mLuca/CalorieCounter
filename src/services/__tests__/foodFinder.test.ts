@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   FoodLookupNetworkError,
+  FoodLookupServiceUnavailableError,
+  FoodLookupTimeoutError,
   FoodNotFoundError,
+  decodeHtmlEntities,
   lookupFoodByBarcode,
   sanitizeBarcode,
+  searchFoodsByQuery,
 } from '../foodFinder';
 
 describe('Open Food Facts food-finder service', () => {
@@ -200,5 +204,184 @@ describe('Open Food Facts food-finder service', () => {
 
     expect(result.nutrientsPerPortion).toBeUndefined();
     expect(result.servingSize).toBeUndefined();
+  });
+
+  it('searches Open Food Facts via Search-a-licious (langs=de) first, normalizing brand tag arrays and deduplicating by barcode', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        hits: [
+          {
+            code: '4008400404127',
+            product_name_de: 'Kernige Haferflocken',
+            brands: ['xx:Kölln', 'de:Kölln'],
+            serving_size: '40 g',
+            serving_quantity: 40,
+            serving_quantity_unit: 'g',
+          },
+          // Duplicate barcode should be deduplicated
+          {
+            code: '4008400404127',
+            product_name_de: 'Kernige Haferflocken',
+            brands: ['xx:Kölln'],
+          },
+          // Entry without a name should be skipped
+          {
+            code: '4009999999999',
+            brands: ['xx:Unknown'],
+          },
+        ],
+      }),
+    });
+
+    const results = await searchFoodsByQuery(
+      'Kölln Haferflocken',
+      fetchMock as unknown as typeof fetch,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('search.openfoodfacts.org/search');
+    expect(fetchMock.mock.calls[0][0]).toContain('langs=de');
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      barcode: '4008400404127',
+      name: 'Kernige Haferflocken',
+      brand: 'Kölln',
+      servingSize: '40 g',
+      nutrientsLoaded: false,
+      source: 'openfoodfacts-de',
+    });
+  });
+
+  it('falls back to Search-a-licious langs=en when langs=de returns no matches', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ hits: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          hits: [
+            {
+              code: '5449000000996',
+              product_name: 'Cola Zero',
+              brands: ['en:Coca-Cola'],
+            },
+          ],
+        }),
+      });
+
+    const results = await searchFoodsByQuery('Cola Zero', fetchMock as unknown as typeof fetch);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain('search.openfoodfacts.org/search');
+    expect(fetchMock.mock.calls[1][0]).toContain('langs=en');
+    expect(results).toHaveLength(1);
+    expect(results[0].brand).toBe('Coca-Cola');
+    expect(results[0].source).toBe('openfoodfacts-world');
+    expect(results[0].nutrientsLoaded).toBe(false);
+  });
+
+  it('falls back to legacy cgi/search.pl when Search-a-licious is unavailable', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          products: [
+            {
+              code: '4008400404127',
+              product_name_de: 'Kernige Haferflocken',
+              brands: 'Kölln',
+              serving_size: '40 g',
+              serving_quantity: 40,
+              nutriments: {
+                'energy-kcal_100g': 370,
+                carbohydrates_100g: 59,
+                proteins_100g: 13.5,
+                fat_100g: 7,
+              },
+            },
+          ],
+        }),
+      });
+
+    const results = await searchFoodsByQuery(
+      'Kölln Haferflocken',
+      fetchMock as unknown as typeof fetch,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][0]).toContain('de.openfoodfacts.org/cgi/search.pl');
+    expect(results[0]).toMatchObject({
+      barcode: '4008400404127',
+      name: 'Kernige Haferflocken',
+      brand: 'Kölln',
+      nutrientsPer100g: { calories: 370, carbs: 59, proteins: 13.5, fats: 7 },
+      nutrientsPerPortion: { calories: 148, carbs: 23.6, proteins: 5.4, fats: 2.8 },
+    });
+  });
+
+  it('throws FoodLookupServiceUnavailableError with HTTP status when endpoints return 503', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+
+    await expect(
+      searchFoodsByQuery('Haferflocken', fetchMock as unknown as typeof fetch),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof FoodLookupServiceUnavailableError && err.status === 503,
+    );
+  });
+
+  it('throws FoodLookupTimeoutError when all search requests abort due to timeout', async () => {
+    const abortErr = new DOMException('Timed out', 'AbortError');
+    const fetchMock = vi.fn().mockRejectedValue(abortErr);
+
+    await expect(
+      searchFoodsByQuery('Haferflocken', fetchMock as unknown as typeof fetch),
+    ).rejects.toBeInstanceOf(FoodLookupTimeoutError);
+  });
+
+  it('throws FoodLookupNetworkError when all search endpoints fail with network errors', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(
+      searchFoodsByQuery('Haferflocken', fetchMock as unknown as typeof fetch),
+    ).rejects.toBeInstanceOf(FoodLookupNetworkError);
+  });
+
+  it('decodes HTML character entities in product names, brands, and serving sizes', async () => {
+    expect(decodeHtmlEntities('Bio &quot;K&ouml;lln&quot; M&uuml;sli &amp; Co&#39;s &szlig;')).toBe(
+      'Bio "Kölln" Müsli & Co\'s ß',
+    );
+    expect(decodeHtmlEntities('&amp;quot;Knusper&amp;quot;&nbsp;Riegel')).toBe('"Knusper" Riegel');
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        hits: [
+          {
+            code: '4008400404999',
+            product_name_de: 'Bio &quot;Knusper&quot; M&uuml;sli',
+            brands: ['xx:M&uuml;ller &amp; S&ouml;hne'],
+            serving_size: '1&nbsp;Portion (&quot;40 g&quot;)',
+          },
+        ],
+      }),
+    });
+
+    const results = await searchFoodsByQuery('Knusper', fetchMock as unknown as typeof fetch);
+    expect(results[0].name).toBe('Bio "Knusper" Müsli');
+    expect(results[0].brand).toBe('Müller & Söhne');
+    expect(results[0].servingSize).toBe('1 Portion ("40 g")');
   });
 });

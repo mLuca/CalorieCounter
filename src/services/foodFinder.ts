@@ -1,5 +1,21 @@
+import { decodeHTML } from 'entities/decode';
 import type { NutrientProfile } from '../types/models';
 import { roundNutrient } from './nutrition';
+
+/**
+ * Decodes HTML character entities returned by Open Food Facts (e.g. `&quot;` -> `"`,
+ * `&amp;` -> `&`, `&#39;` -> `'`, `&auml;` -> `ä`, `&nbsp;` -> space) before displaying
+ * or caching strings. Performs a second pass when needed to clean double-encoded values.
+ */
+export function decodeHtmlEntities(raw?: string): string {
+  if (!raw) return '';
+  let decoded = decodeHTML(raw);
+  const secondPass = decodeHTML(decoded);
+  if (secondPass !== decoded) {
+    decoded = secondPass;
+  }
+  return decoded.replace(/\u00A0/g, ' ').trim();
+}
 
 /**
  * Result returned by the Open Food Facts food-finder service.
@@ -16,6 +32,13 @@ export interface FoodLookupResult {
   nutrientsPerPortion?: NutrientProfile;
   /** Human-readable portion description (e.g., "1 Riegel (45 g)" or "30 g") */
   servingSize?: string;
+  /**
+   * Indicates whether `nutrientsPer100g` was already returned by the lookup call.
+   * Open Food Facts' Search-a-licious endpoint returns fast product matches without
+   * `nutriments` (`nutrientsLoaded: false`), so the UI loads full nutrition via
+   * `lookupFoodByBarcode(barcode)` when the user selects a search hit.
+   */
+  nutrientsLoaded?: boolean;
   source: 'openfoodfacts-de' | 'openfoodfacts-world';
 }
 
@@ -29,9 +52,33 @@ export class FoodNotFoundError extends Error {
 }
 
 export class FoodLookupNetworkError extends Error {
-  constructor(message = 'Failed to reach Open Food Facts') {
+  readonly isOffline: boolean;
+  constructor(message = 'Failed to reach Open Food Facts', isOffline = false) {
     super(message);
     this.name = 'FoodLookupNetworkError';
+    this.isOffline = isOffline;
+  }
+}
+
+export class FoodLookupServiceUnavailableError extends FoodLookupNetworkError {
+  readonly status?: number;
+  constructor(status?: number, message?: string) {
+    super(
+      message ??
+        (status
+          ? `Open Food Facts service unavailable (HTTP ${status})`
+          : 'Open Food Facts service temporarily unavailable'),
+      false,
+    );
+    this.name = 'FoodLookupServiceUnavailableError';
+    this.status = status;
+  }
+}
+
+export class FoodLookupTimeoutError extends FoodLookupNetworkError {
+  constructor(message = 'Open Food Facts request timed out') {
+    super(message, false);
+    this.name = 'FoodLookupTimeoutError';
   }
 }
 
@@ -40,7 +87,7 @@ interface OpenFoodFactsProduct {
   product_name?: string;
   generic_name_de?: string;
   generic_name?: string;
-  brands?: string;
+  brands?: string | string[];
   serving_size?: string;
   serving_quantity?: number | string;
   serving_quantity_unit?: string;
@@ -52,22 +99,120 @@ interface OpenFoodFactsResponse {
   product?: OpenFoodFactsProduct;
 }
 
-const ENDPOINTS: Array<{
+interface OpenFoodFactsSearchProduct extends OpenFoodFactsProduct {
+  code?: string;
+}
+
+interface OpenFoodFactsSearchResponse {
+  products?: OpenFoodFactsSearchProduct[];
+  hits?: OpenFoodFactsSearchProduct[];
+}
+
+const DEFAULT_TIMEOUT_MS = 12_000;
+
+const PRODUCT_ENDPOINTS: Array<{
   source: FoodLookupResult['source'];
   baseUrl: string;
+  legacySearchUrl: string;
 }> = [
   {
     source: 'openfoodfacts-de',
     baseUrl: 'https://de.openfoodfacts.org/api/v2/product',
+    legacySearchUrl: 'https://de.openfoodfacts.org/cgi/search.pl',
   },
   {
     source: 'openfoodfacts-world',
     baseUrl: 'https://world.openfoodfacts.org/api/v2/product',
+    legacySearchUrl: 'https://world.openfoodfacts.org/cgi/search.pl',
+  },
+];
+
+const SEARCH_ALICIOUS_ENDPOINTS: Array<{
+  source: FoodLookupResult['source'];
+  url: string;
+  langs: string;
+}> = [
+  {
+    source: 'openfoodfacts-de',
+    url: 'https://search.openfoodfacts.org/search',
+    langs: 'de',
+  },
+  {
+    source: 'openfoodfacts-world',
+    url: 'https://search.openfoodfacts.org/search',
+    langs: 'en',
   },
 ];
 
 const FIELDS_PARAM =
   'fields=product_name,product_name_de,generic_name,generic_name_de,brands,serving_size,serving_quantity,serving_quantity_unit,nutriments';
+
+const SEARCH_FIELDS_PARAM =
+  'fields=code,product_name,product_name_de,generic_name,generic_name_de,brands,serving_size,serving_quantity,serving_quantity_unit,nutriments';
+
+const SEARCH_ALICIOUS_FIELDS_PARAM =
+  'fields=code,product_name,product_name_de,generic_name,generic_name_de,brands,serving_size,serving_quantity,serving_quantity_unit';
+
+function isDeviceOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+/**
+ * Executes a JSON GET request with an `AbortController` timeout so stalled Open Food Facts
+ * nodes fail fast instead of hanging for up to a minute.
+ */
+async function fetchJsonWithTimeout(
+  url: string,
+  fetchFn: typeof fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(url, {
+      headers: {
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Normalizes brand values from both Open Food Facts v2/legacy responses (comma-separated
+ * string) and Search-a-licious responses (taxonomy tag array such as `["xx:Kölln"]`),
+ * stripping language prefixes (`xx:`, `de:`, `en:`) and decoding HTML entities.
+ */
+function normalizeBrand(raw?: string | string[]): string | undefined {
+  if (!raw) return undefined;
+  if (typeof raw === 'string') {
+    const cleaned = decodeHtmlEntities(raw);
+    return cleaned || undefined;
+  }
+
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const stripped = decodeHtmlEntities(entry.replace(/^[a-z]{2,3}:/i, ''));
+    if (!stripped) continue;
+    const key = stripped.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parts.push(stripped);
+  }
+
+  return parts.length > 0 ? parts.join(', ') : undefined;
+}
 
 function toNumber(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -153,11 +298,11 @@ function parsePortionInfo(
 ): { nutrientsPerPortion?: NutrientProfile; servingSize?: string } {
   const nutriments = product.nutriments;
   const servingQuantity = extractServingQuantityGrams(product);
-  const rawServingSize = product.serving_size?.trim();
+  const rawServingSize = decodeHtmlEntities(product.serving_size);
   const servingSize =
     rawServingSize ||
     (servingQuantity !== null
-      ? `${servingQuantity} ${product.serving_quantity_unit?.trim() || 'g'}`
+      ? `${servingQuantity} ${decodeHtmlEntities(product.serving_quantity_unit) || 'g'}`
       : undefined);
 
   if (nutriments) {
@@ -226,6 +371,25 @@ export function sanitizeBarcode(raw: string): string {
   return raw.replace(/\D/g, '').trim();
 }
 
+interface FailureTracker {
+  sawFailure: boolean;
+  lastHttpStatus?: number;
+  sawTimeout: boolean;
+}
+
+function buildLookupError(tracker: FailureTracker): FoodLookupNetworkError {
+  if (isDeviceOffline()) {
+    return new FoodLookupNetworkError('Device is offline', true);
+  }
+  if (tracker.lastHttpStatus !== undefined) {
+    return new FoodLookupServiceUnavailableError(tracker.lastHttpStatus);
+  }
+  if (tracker.sawTimeout) {
+    return new FoodLookupTimeoutError();
+  }
+  return new FoodLookupNetworkError('Failed to reach Open Food Facts', false);
+}
+
 /**
  * Looks up a barcode against the German Open Food Facts endpoint first, falling back
  * to the global Open Food Facts endpoint if not found in the regional index.
@@ -239,22 +403,19 @@ export async function lookupFoodByBarcode(
     throw new FoodNotFoundError(rawBarcode);
   }
 
-  let sawNetworkFailure = false;
+  const failure: FailureTracker = { sawFailure: false, sawTimeout: false };
 
-  for (const endpoint of ENDPOINTS) {
+  for (const endpoint of PRODUCT_ENDPOINTS) {
     try {
       const url = `${endpoint.baseUrl}/${encodeURIComponent(barcode)}.json?${FIELDS_PARAM}`;
-      const response = await fetchFn(url, {
-        headers: {
-          Accept: 'application/json',
-        },
-      });
+      const response = await fetchJsonWithTimeout(url, fetchFn);
 
       if (response.status === 404) {
         continue;
       }
       if (!response.ok) {
-        sawNetworkFailure = true;
+        failure.sawFailure = true;
+        failure.lastHttpStatus = response.status;
         continue;
       }
 
@@ -264,13 +425,13 @@ export async function lookupFoodByBarcode(
       }
 
       const product = payload.product;
-      const name = (
+      const name = decodeHtmlEntities(
         product.product_name_de ||
-        product.product_name ||
-        product.generic_name_de ||
-        product.generic_name ||
-        ''
-      ).trim();
+          product.product_name ||
+          product.generic_name_de ||
+          product.generic_name ||
+          '',
+      );
 
       const nutrientsPer100g = parseNutrimentsPer100g(product.nutriments);
       const { nutrientsPerPortion, servingSize } = parsePortionInfo(product, nutrientsPer100g);
@@ -278,19 +439,176 @@ export async function lookupFoodByBarcode(
       return {
         barcode,
         name: name || barcode,
-        brand: product.brands?.trim() || undefined,
+        brand: normalizeBrand(product.brands),
         nutrientsPer100g,
         ...(nutrientsPerPortion ? { nutrientsPerPortion } : {}),
         ...(servingSize ? { servingSize } : {}),
         source: endpoint.source,
       };
-    } catch {
-      sawNetworkFailure = true;
+    } catch (error) {
+      failure.sawFailure = true;
+      if (isAbortError(error)) {
+        failure.sawTimeout = true;
+      }
     }
   }
 
-  if (sawNetworkFailure) {
-    throw new FoodLookupNetworkError();
+  if (failure.sawFailure) {
+    throw buildLookupError(failure);
   }
   throw new FoodNotFoundError(barcode);
+}
+
+/**
+ * Normalizes a list of raw Open Food Facts search products/hits into deduplicated
+ * `FoodLookupResult` items with decoded HTML entities and clean brand names.
+ */
+function parseSearchProducts(
+  products: OpenFoodFactsSearchProduct[],
+  source: FoodLookupResult['source'],
+  expectNutrients: boolean,
+): FoodLookupResult[] {
+  const seenCodes = new Set<string>();
+  const results: FoodLookupResult[] = [];
+
+  for (const product of products) {
+    const barcode = sanitizeBarcode(product.code ?? '');
+    const name = decodeHtmlEntities(
+      product.product_name_de ||
+        product.product_name ||
+        product.generic_name_de ||
+        product.generic_name ||
+        '',
+    );
+
+    if (!name || barcode.length < 4 || seenCodes.has(barcode)) {
+      continue;
+    }
+    seenCodes.add(barcode);
+
+    const hasNutriments = Boolean(product.nutriments) || expectNutrients;
+    const nutrientsPer100g = hasNutriments
+      ? parseNutrimentsPer100g(product.nutriments)
+      : { calories: 0, carbs: 0, proteins: 0, fats: 0 };
+
+    if (hasNutriments) {
+      const { nutrientsPerPortion, servingSize } = parsePortionInfo(product, nutrientsPer100g);
+      results.push({
+        barcode,
+        name,
+        brand: normalizeBrand(product.brands),
+        nutrientsPer100g,
+        ...(nutrientsPerPortion ? { nutrientsPerPortion } : {}),
+        ...(servingSize ? { servingSize } : {}),
+        source,
+      });
+    } else {
+      const servingQty = extractServingQuantityGrams(product);
+      const rawServingSize = decodeHtmlEntities(product.serving_size);
+      const servingSize =
+        rawServingSize ||
+        (servingQty !== null
+          ? `${servingQty} ${decodeHtmlEntities(product.serving_quantity_unit) || 'g'}`
+          : undefined);
+
+      results.push({
+        barcode,
+        name,
+        brand: normalizeBrand(product.brands),
+        nutrientsPer100g,
+        ...(servingSize ? { servingSize } : {}),
+        nutrientsLoaded: false,
+        source,
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Searches Open Food Facts by free-text product name and/or brand/company.
+ *
+ * Uses Open Food Facts' dedicated Search-a-licious API (`search.openfoodfacts.org/search`)
+ * first — querying German (`langs=de`) before global (`langs=en`) — because legacy
+ * `cgi/search.pl` endpoints frequently return HTTP 503 under load without CORS headers.
+ * Falls back to `de.openfoodfacts.org/cgi/search.pl` and `world.openfoodfacts.org/cgi/search.pl`
+ * only if Search-a-licious fails.
+ */
+export async function searchFoodsByQuery(
+  rawQuery: string,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<FoodLookupResult[]> {
+  const query = rawQuery.trim();
+  if (!query) {
+    return [];
+  }
+
+  const failure: FailureTracker = { sawFailure: false, sawTimeout: false };
+  let sawSuccessfulResponse = false;
+
+  // 1. Primary: Search-a-licious (fast, CORS-enabled, immune to legacy cgi/search.pl 503s)
+  for (const endpoint of SEARCH_ALICIOUS_ENDPOINTS) {
+    try {
+      const url =
+        `${endpoint.url}?q=${encodeURIComponent(query)}` +
+        `&page_size=20&langs=${endpoint.langs}&${SEARCH_ALICIOUS_FIELDS_PARAM}`;
+
+      const response = await fetchJsonWithTimeout(url, fetchFn);
+      if (!response.ok) {
+        failure.sawFailure = true;
+        failure.lastHttpStatus = response.status;
+        continue;
+      }
+
+      sawSuccessfulResponse = true;
+      const payload = (await response.json()) as OpenFoodFactsSearchResponse;
+      const results = parseSearchProducts(payload.hits ?? [], endpoint.source, false);
+      if (results.length > 0) {
+        return results;
+      }
+    } catch (error) {
+      failure.sawFailure = true;
+      if (isAbortError(error)) {
+        failure.sawTimeout = true;
+      }
+    }
+  }
+
+  if (sawSuccessfulResponse) {
+    return [];
+  }
+
+  // 2. Fallback: Legacy Open Food Facts cgi/search.pl (DE -> World) when Search-a-licious fails
+  for (const endpoint of PRODUCT_ENDPOINTS) {
+    try {
+      const url =
+        `${endpoint.legacySearchUrl}?search_terms=${encodeURIComponent(query)}` +
+        `&search_simple=1&action=process&json=1&page_size=20&${SEARCH_FIELDS_PARAM}`;
+
+      const response = await fetchJsonWithTimeout(url, fetchFn);
+      if (!response.ok) {
+        failure.sawFailure = true;
+        failure.lastHttpStatus = response.status;
+        continue;
+      }
+
+      sawSuccessfulResponse = true;
+      const payload = (await response.json()) as OpenFoodFactsSearchResponse;
+      const results = parseSearchProducts(payload.products ?? [], endpoint.source, true);
+      if (results.length > 0) {
+        return results;
+      }
+    } catch (error) {
+      failure.sawFailure = true;
+      if (isAbortError(error)) {
+        failure.sawTimeout = true;
+      }
+    }
+  }
+
+  if (failure.sawFailure && !sawSuccessfulResponse) {
+    throw buildLookupError(failure);
+  }
+  return [];
 }

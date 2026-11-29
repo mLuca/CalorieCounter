@@ -22,7 +22,7 @@ describe('Android debug build scripts (build_debug_win / build_debug_linux)', ()
     expect(bat).toContain('call npm run cap:sync');
     expect(bat).toContain('call gradlew.bat assembleDebug');
     expect(bat).toContain('app-debug.apk');
-    expect(bat).toContain('install -r');
+    expect(bat).toContain('-d install -r');
   });
 
   it('configures scripts/build_debug_linux.sh with LF endings, tests, build, cap:sync, ./gradlew, and adb install output', () => {
@@ -36,6 +36,6 @@ describe('Android debug build scripts (build_debug_win / build_debug_linux)', ()
     expect(sh).toContain('npm run cap:sync');
     expect(sh).toContain('./gradlew assembleDebug');
     expect(sh).toContain('app-debug.apk');
-    expect(sh).toContain('install -r');
+    expect(sh).toContain('-d install -r');
   });
 });

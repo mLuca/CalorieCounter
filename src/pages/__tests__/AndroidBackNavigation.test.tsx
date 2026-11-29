@@ -86,16 +86,26 @@ describe('Android hardware back button & gesture hierarchy', () => {
     });
     expect(screen.getByLabelText(/name der mahlzeit|meal name/i)).toHaveValue('Snack');
 
-    // 2. add-meal -> food-portion -> Back auto-saves and returns to add-meal
+    // 2. add-meal -> food-portion -> Back discards unsaved input and returns to add-meal
+    await user.click(screen.getByRole('button', { name: /manuell hinzufügen|add manually/i }));
+    await user.type(screen.getByLabelText(/lebensmittelname|food name/i), 'Unsaved');
+
+    act(() => {
+      appNavigationService.triggerBack();
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText(/name der mahlzeit|meal name/i)).toHaveValue('Snack');
+    });
+    expect(screen.queryByText('Unsaved')).not.toBeInTheDocument();
+
+    // Add Banane and save via Apply button
     await user.click(screen.getByRole('button', { name: /manuell hinzufügen|add manually/i }));
     await user.type(screen.getByLabelText(/lebensmittelname|food name/i), 'Banane');
     const cals = screen.getByLabelText(/kalorien|calories/i);
     await user.clear(cals);
     await user.type(cals, '95');
+    await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
 
-    act(() => {
-      appNavigationService.triggerBack();
-    });
     await waitFor(() => {
       expect(screen.getByText('Banane')).toBeInTheDocument();
     });

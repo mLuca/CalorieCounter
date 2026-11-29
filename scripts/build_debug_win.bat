@@ -47,10 +47,10 @@ echo ========================================
 echo  APK:  %APK_REL% (%APK_SIZE% bytes)
 echo.
 echo  Stream install to connected Android device:
-echo    PowerShell: ^& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r %APK_REL%
-echo    CMD:        "%%ANDROID_HOME%%\platform-tools\adb.exe" install -r %APK_REL%
+echo    PowerShell: ^& "$env:ANDROID_HOME\platform-tools\adb.exe" -d install -r %APK_REL%
+echo    CMD:        "%%ANDROID_HOME%%\platform-tools\adb.exe" -d install -r %APK_REL%
 echo    If adb is on PATH:
-echo                adb install -r %APK_REL%
+echo                adb -d install -r %APK_REL%
 echo ========================================
 
 popd

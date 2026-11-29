@@ -6,7 +6,12 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
-import { FoodLookupNetworkError, FoodNotFoundError } from '../services/foodFinder';
+import {
+  FoodLookupNetworkError,
+  FoodLookupServiceUnavailableError,
+  FoodLookupTimeoutError,
+  FoodNotFoundError,
+} from '../services/foodFinder';
 import { calculateMealTotals, calculatePortionTotals } from '../services/nutrition';
 import type { Meal } from '../types/models';
 import { parseSafeDateKey, toDateKey } from '../utils/dates';
@@ -124,8 +129,14 @@ export function AddMealPage() {
       playSound('error');
       if (err instanceof FoodNotFoundError) {
         setLookupError(t('meal.foodNotFound', { barcode }));
-      } else if (err instanceof FoodLookupNetworkError) {
-        setLookupError(t('meal.foodLookupError'));
+      } else if (err instanceof FoodLookupServiceUnavailableError) {
+        setLookupError(
+          t('meal.foodLookupServiceUnavailable', { status: err.status ?? '503' }),
+        );
+      } else if (err instanceof FoodLookupTimeoutError) {
+        setLookupError(t('meal.foodLookupTimeout'));
+      } else if (err instanceof FoodLookupNetworkError && err.isOffline) {
+        setLookupError(t('meal.foodLookupOffline'));
       } else {
         setLookupError(t('meal.foodLookupError'));
       }
