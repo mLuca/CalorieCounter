@@ -30,7 +30,14 @@ Before building, install **JDK 21 LTS** and the **Android CLI** (`android`, incl
 android sdk install platforms/android-35 build-tools/34.0.0 platform-tools
 ```
 
-`platform-tools` includes `adb`, which is useful for installing the APK on a connected device. To build an installable debug APK without opening Android Studio:
+`platform-tools` includes `adb`, which is useful for installing the APK on a connected device. To run the full debug build pipeline (`npm test`, `npm run build`, `npm run cap:sync`, and Gradle `assembleDebug`) in one step and print the `adb` streamed install command:
+
+```bash
+npm run build_debug_linux    # macOS/Linux (runs scripts/build_debug_linux.sh)
+npm run build_debug_win      # Windows (runs scripts\build_debug_win.bat)
+```
+
+Or run the individual steps manually:
 
 ```bash
 npm run cap:sync

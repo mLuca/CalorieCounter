@@ -1,0 +1,5 @@
+# Ensure shell scripts always stay LF and Windows batch files stay CRLF
+*.sh text eol=lf
+android/gradlew text eol=lf
+*.bat text eol=crlf
+android/gradlew.bat text eol=crlf

@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "lint": "tsc --noEmit",
     "cap:sync": "npm run build && cap sync android",
-    "cap:open:android": "cap open android"
+    "cap:open:android": "cap open android",
+    "build_debug_win": "scripts\\build_debug_win.bat",
+    "build_debug_linux": "bash scripts/build_debug_linux.sh"
   },
   "dependencies": {
     "@capacitor/android": "^7.2.0",
