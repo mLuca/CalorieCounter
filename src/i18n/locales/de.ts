@@ -189,6 +189,7 @@ const de = {
     biometricLabel: 'Biometrische Anmeldung',
     biometricDescription: 'Dieses Profil per Fingerabdruck oder Gesichtserkennung entsperren',
     savedToast: 'Verschlüsselt gespeichert',
+    versionLabel: 'CalorieCounter Version {{version}}',
   },
 } as const;
 

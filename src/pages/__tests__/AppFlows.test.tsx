@@ -194,6 +194,8 @@ describe('CalorieCounter end-to-end feature flows', () => {
 
     // Configure preferences: limit = 1000, switch to English, Dark theme, Sound off
     await user.click(screen.getByRole('button', { name: 'Einstellungen öffnen' }));
+    // App version (from package.json) is shown at the bottom of the preferences page
+    expect(screen.getByTestId('app-version')).toHaveTextContent(`Version ${__APP_VERSION__}`);
     const limitInput = screen.getByLabelText('Tägliches Kalorienlimit (kcal)');
     await user.clear(limitInput);
     await user.type(limitInput, '1000');

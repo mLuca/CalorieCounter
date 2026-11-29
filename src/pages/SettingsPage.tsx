@@ -316,6 +316,14 @@ export function SettingsPage() {
             </button>
           </section>
         )}
+
+        {/* App version (single source of truth: package.json) */}
+        <p
+          data-testid="app-version"
+          className="pt-1 text-center text-xs text-slate-400 dark:text-slate-500"
+        >
+          {t('settings.versionLabel', { version: __APP_VERSION__ })}
+        </p>
       </div>
     </PageShell>
   );
