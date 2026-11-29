@@ -13,7 +13,12 @@ import {
   convertNutrientsBetweenUnits,
   getDefaultAmountForUnit,
 } from '../services/nutrition';
-import type { CachedFoodItem, FoodPortion, WeightUnit } from '../types/models';
+import type {
+  CachedFoodItem,
+  FoodPortion,
+  NutrientProfile,
+  WeightUnit,
+} from '../types/models';
 import { parseSafeDateKey, toDateKey } from '../utils/dates';
 
 interface PortionLocationState {
@@ -34,11 +39,14 @@ function parseDecimalInput(raw: string): number {
  *
  * - Preconfigures from Open Food Facts (`location.state.prefill`), an existing portion,
  *   or starts empty with `100g` preselected.
+ * - For barcode-identified items:
+ *   - If Open Food Facts provides Portion/serving data, `Portion` is preselected.
+ *   - If Open Food Facts has no Portion/serving data, `100g` is preselected and the
+ *     `Portion` button is deactivated functionally and visibly.
  * - Typing a food name shows a substring-matched autocomplete dropdown of locally cached
  *   foods. Selecting a barcode-sourced cached item re-queries Open Food Facts for fresh
  *   nutrients (falling back to cached values if offline); selecting a manual cached item
  *   fills the last-saved nutrient values directly.
- * - Editing nutrients of a manually inputted item overwrites the cached values on save.
  * - Automatically saves changes whenever the user leaves the page.
  * - Provides a trashbin button with confirmation dialog to delete and go back.
  */
@@ -67,6 +75,15 @@ export function FoodPortionPage() {
   const existingMeal = profile?.logs[dateKey]?.meals.find((m) => m.id === resolvedMealId);
   const existingPortion = existingMeal?.portions.find((p) => p.id === resolvedPortionId);
 
+  // When a fresh barcode lookup includes serving/portion data, preselect `portion` (amount 1)
+  const initialHasPrefillPortion = Boolean(!existingPortion && prefill?.nutrientsPerPortion);
+  const initialUnit: WeightUnit =
+    existingPortion?.unit ?? (initialHasPrefillPortion ? 'portion' : '100g');
+  const initialNutrients: NutrientProfile = existingPortion?.nutrientsPerUnit ??
+    (initialHasPrefillPortion && prefill?.nutrientsPerPortion
+      ? prefill.nutrientsPerPortion
+      : prefill?.nutrientsPer100g) ?? { calories: 0, carbs: 0, proteins: 0, fats: 0 };
+
   const [name, setName] = useState<string>(
     () => existingPortion?.name ?? prefill?.name ?? '',
   );
@@ -76,26 +93,35 @@ export function FoodPortionPage() {
   const [brand, setBrand] = useState<string | undefined>(
     () => existingPortion?.brand ?? prefill?.brand,
   );
-  const [unit, setUnit] = useState<WeightUnit>(() => existingPortion?.unit ?? '100g');
+  const [servingSize, setServingSize] = useState<string | undefined>(
+    () => existingPortion?.servingSize ?? prefill?.servingSize,
+  );
+  const [dbNutrientsPer100g, setDbNutrientsPer100g] = useState<NutrientProfile | undefined>(
+    () => existingPortion?.dbNutrientsPer100g ?? prefill?.nutrientsPer100g,
+  );
+  const [dbNutrientsPerPortion, setDbNutrientsPerPortion] = useState<
+    NutrientProfile | undefined
+  >(() => existingPortion?.dbNutrientsPerPortion ?? prefill?.nutrientsPerPortion);
+
+  const [unit, setUnit] = useState<WeightUnit>(() => initialUnit);
   const [amountInput, setAmountInput] = useState<string>(() =>
-    String(existingPortion?.amount ?? 100),
+    String(existingPortion?.amount ?? getDefaultAmountForUnit(initialUnit)),
   );
   const [caloriesInput, setCaloriesInput] = useState<string>(() =>
-    String(existingPortion?.nutrientsPerUnit.calories ?? prefill?.nutrientsPer100g.calories ?? 0),
+    String(initialNutrients.calories),
   );
-  const [carbsInput, setCarbsInput] = useState<string>(() =>
-    String(existingPortion?.nutrientsPerUnit.carbs ?? prefill?.nutrientsPer100g.carbs ?? 0),
-  );
+  const [carbsInput, setCarbsInput] = useState<string>(() => String(initialNutrients.carbs));
   const [proteinsInput, setProteinsInput] = useState<string>(() =>
-    String(existingPortion?.nutrientsPerUnit.proteins ?? prefill?.nutrientsPer100g.proteins ?? 0),
+    String(initialNutrients.proteins),
   );
-  const [fatsInput, setFatsInput] = useState<string>(() =>
-    String(existingPortion?.nutrientsPerUnit.fats ?? prefill?.nutrientsPer100g.fats ?? 0),
-  );
+  const [fatsInput, setFatsInput] = useState<string>(() => String(initialNutrients.fats));
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [refreshingFromDb, setRefreshingFromDb] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+
+  // Barcode items without database portion data disable the `Portion` unit functionally & visibly
+  const isPortionDisabled = Boolean(barcode) && !dbNutrientsPerPortion;
 
   // Track dirty/deleted state via refs so unmount cleanup always reads fresh values
   const dirtyRef = useRef<boolean>(Boolean(existingPortion || prefill));
@@ -137,6 +163,9 @@ export function FoodPortionPage() {
         proteins: parseDecimalInput(proteinsInput),
         fats: parseDecimalInput(fatsInput),
       },
+      servingSize,
+      dbNutrientsPer100g,
+      dbNutrientsPerPortion,
     };
   }, [
     resolvedPortionId,
@@ -150,6 +179,9 @@ export function FoodPortionPage() {
     carbsInput,
     proteinsInput,
     fatsInput,
+    servingSize,
+    dbNutrientsPer100g,
+    dbNutrientsPerPortion,
   ]);
 
   const latestPortionRef = useRef<FoodPortion>(buildCurrentPortion());
@@ -191,10 +223,18 @@ export function FoodPortionPage() {
   const currentPortion = buildCurrentPortion();
   const computedTotals = calculatePortionTotals(currentPortion);
 
+  const applyNutrientInputs = (nutrients: NutrientProfile) => {
+    setCaloriesInput(String(nutrients.calories));
+    setCarbsInput(String(nutrients.carbs));
+    setProteinsInput(String(nutrients.proteins));
+    setFatsInput(String(nutrients.fats));
+  };
+
   /**
    * Populates the form when a cached food item is chosen from the substring dropdown:
    * - Barcode-cached items re-query Open Food Facts for up-to-date nutrients first,
-   *   falling back gracefully to cached values if offline.
+   *   preselecting `Portion` if portion data is returned (or `100g` with `Portion`
+   *   deactivated when unavailable), and falling back to cached values if offline.
    * - Manual-cached items fill the last saved unit and nutrient values directly.
    */
   const handleSelectCachedFood = async (item: CachedFoodItem) => {
@@ -213,24 +253,35 @@ export function FoodPortionPage() {
         setName(fresh.name);
         setBarcode(fresh.barcode);
         setBrand(fresh.brand);
-        setUnit('100g');
-        setAmountInput('100');
-        setCaloriesInput(String(fresh.nutrientsPer100g.calories));
-        setCarbsInput(String(fresh.nutrientsPer100g.carbs));
-        setProteinsInput(String(fresh.nutrientsPer100g.proteins));
-        setFatsInput(String(fresh.nutrientsPer100g.fats));
+        setServingSize(fresh.servingSize);
+        setDbNutrientsPer100g(fresh.nutrientsPer100g);
+        setDbNutrientsPerPortion(fresh.nutrientsPerPortion);
+
+        if (fresh.nutrientsPerPortion) {
+          setUnit('portion');
+          setAmountInput('1');
+          applyNutrientInputs(fresh.nutrientsPerPortion);
+        } else {
+          setUnit('100g');
+          setAmountInput('100');
+          applyNutrientInputs(fresh.nutrientsPer100g);
+        }
         playSound('scan');
       } catch {
         // Offline / lookup failed -> use locally cached values so tracking stays uninterrupted
+        const fallbackHasPortion = Boolean(item.dbNutrientsPerPortion);
+        const fallbackUnit: WeightUnit =
+          item.unit === 'portion' && !fallbackHasPortion ? '100g' : item.unit;
+
         setName(item.name);
         setBarcode(item.barcode);
         setBrand(item.brand);
-        setUnit(item.unit);
-        setAmountInput(String(getDefaultAmountForUnit(item.unit)));
-        setCaloriesInput(String(item.nutrientsPerUnit.calories));
-        setCarbsInput(String(item.nutrientsPerUnit.carbs));
-        setProteinsInput(String(item.nutrientsPerUnit.proteins));
-        setFatsInput(String(item.nutrientsPerUnit.fats));
+        setServingSize(item.servingSize);
+        setDbNutrientsPer100g(item.dbNutrientsPer100g);
+        setDbNutrientsPerPortion(item.dbNutrientsPerPortion);
+        setUnit(fallbackUnit);
+        setAmountInput(String(getDefaultAmountForUnit(fallbackUnit)));
+        applyNutrientInputs(item.nutrientsPerUnit);
         setRefreshNotice(t('portion.offlineFallbackNotice'));
         playSound('click');
       } finally {
@@ -243,34 +294,43 @@ export function FoodPortionPage() {
     setName(item.name);
     setBarcode(undefined);
     setBrand(undefined);
+    setServingSize(undefined);
+    setDbNutrientsPer100g(undefined);
+    setDbNutrientsPerPortion(undefined);
     setUnit(item.unit);
     setAmountInput(String(getDefaultAmountForUnit(item.unit)));
-    setCaloriesInput(String(item.nutrientsPerUnit.calories));
-    setCarbsInput(String(item.nutrientsPerUnit.carbs));
-    setProteinsInput(String(item.nutrientsPerUnit.proteins));
-    setFatsInput(String(item.nutrientsPerUnit.fats));
+    applyNutrientInputs(item.nutrientsPerUnit);
     playSound('click');
   };
 
   const handleUnitChange = (nextUnit: WeightUnit) => {
     if (nextUnit === unit) return;
+    if (nextUnit === 'portion' && isPortionDisabled) return;
+
     dirtyRef.current = true;
-    const converted = convertNutrientsBetweenUnits(
-      {
-        calories: parseDecimalInput(caloriesInput),
-        carbs: parseDecimalInput(carbsInput),
-        proteins: parseDecimalInput(proteinsInput),
-        fats: parseDecimalInput(fatsInput),
-      },
-      unit,
-      nextUnit,
-    );
+
+    let nextNutrients: NutrientProfile;
+    if (nextUnit === 'portion' && dbNutrientsPerPortion) {
+      nextNutrients = { ...dbNutrientsPerPortion };
+    } else if (unit === 'portion' && dbNutrientsPer100g) {
+      // Switching away from database Portion -> derive from exact database per-100g baseline
+      nextNutrients = convertNutrientsBetweenUnits(dbNutrientsPer100g, '100g', nextUnit);
+    } else {
+      nextNutrients = convertNutrientsBetweenUnits(
+        {
+          calories: parseDecimalInput(caloriesInput),
+          carbs: parseDecimalInput(carbsInput),
+          proteins: parseDecimalInput(proteinsInput),
+          fats: parseDecimalInput(fatsInput),
+        },
+        unit,
+        nextUnit,
+      );
+    }
+
     setUnit(nextUnit);
     setAmountInput(String(getDefaultAmountForUnit(nextUnit)));
-    setCaloriesInput(String(converted.calories));
-    setCarbsInput(String(converted.carbs));
-    setProteinsInput(String(converted.proteins));
-    setFatsInput(String(converted.fats));
+    applyNutrientInputs(nextNutrients);
     playSound('click');
   };
 
@@ -402,16 +462,26 @@ export function FoodPortionPage() {
             <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{refreshNotice}</p>
           )}
 
-          {barcode && (
+          {(barcode || servingSize) && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono dark:bg-slate-800">
-                {t('portion.barcodeBadge', { barcode })}
-              </span>
+              {barcode && (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono dark:bg-slate-800">
+                  {t('portion.barcodeBadge', { barcode })}
+                </span>
+              )}
               {brand && <span>{brand}</span>}
+              {servingSize && (
+                <span
+                  data-testid="serving-size-badge"
+                  className="rounded-md bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                >
+                  {t('portion.servingSizeBadge', { size: servingSize })}
+                </span>
+              )}
             </div>
           )}
 
-          {/* Unit selector (100g preselected, switchable to cup or table spoon) */}
+          {/* Unit selector (100g / cup / tbsp / portion; Portion disabled when barcode lacks portion info) */}
           <div className="mt-4">
             <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
               {t('portion.unitLabel')}
@@ -421,22 +491,30 @@ export function FoodPortionPage() {
               role="radiogroup"
               aria-label={t('portion.unitLabel')}
             >
-              {WEIGHT_UNITS.map((candidate) => (
-                <button
-                  key={candidate}
-                  type="button"
-                  role="radio"
-                  aria-checked={unit === candidate}
-                  onClick={() => handleUnitChange(candidate)}
-                  className={`rounded-xl border py-2 text-sm font-medium transition ${
-                    unit === candidate
-                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
-                  }`}
-                >
-                  {t(`portion.units.${candidate}`)}
-                </button>
-              ))}
+              {WEIGHT_UNITS.map((candidate) => {
+                const disabled = candidate === 'portion' && isPortionDisabled;
+                const selected = unit === candidate;
+                return (
+                  <button
+                    key={candidate}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={disabled}
+                    aria-disabled={disabled}
+                    onClick={() => handleUnitChange(candidate)}
+                    className={`rounded-xl border py-2 text-sm font-medium transition ${
+                      disabled
+                        ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-600'
+                        : selected
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                    }`}
+                  >
+                    {t(`portion.units.${candidate}`)}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

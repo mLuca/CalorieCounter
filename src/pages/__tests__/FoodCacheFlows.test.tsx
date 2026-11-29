@@ -196,4 +196,83 @@ describe('Food cache & autocomplete dropdown on food-portion-page', () => {
     });
     expect(lookupMock).toHaveBeenCalledTimes(3);
   });
+
+  it('preselects Portion when barcode lookup returns portion data and deactivates Portion when unavailable', async () => {
+    const user = userEvent.setup();
+    const lookupMock = vi
+      .fn<(barcode: string) => Promise<FoodLookupResult>>()
+      .mockResolvedValueOnce({
+        barcode: '4029679000123',
+        name: 'Protein Riegel',
+        brand: 'PowerBar',
+        servingSize: '1 Riegel (45 g)',
+        nutrientsPer100g: { calories: 400, carbs: 40, proteins: 30, fats: 12 },
+        nutrientsPerPortion: { calories: 180, carbs: 18, proteins: 13.5, fats: 5.4 },
+        source: 'openfoodfacts-de',
+      })
+      .mockResolvedValueOnce({
+        barcode: '4001234567890',
+        name: 'Naturreis',
+        nutrientsPer100g: { calories: 350, carbs: 75, proteins: 7.5, fats: 2.2 },
+        source: 'openfoodfacts-de',
+      });
+
+    mountApp(lookupMock);
+    await createAccount(user);
+
+    // 1. Scan product WITH portion info -> Portion is preselected & enabled with amount=1 and per-portion nutrients
+    await user.click(screen.getByRole('button', { name: /mahlzeit hinzufügen|add a meal/i }));
+    await user.click(screen.getByRole('button', { name: /barcode scannen|scan barcode/i }));
+    await user.type(
+      screen.getByLabelText(/oder barcode manuell eingeben|or enter barcode manually/i),
+      '4029679000123',
+    );
+    await user.click(screen.getByRole('button', { name: /suchen|find/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/lebensmittelname|food name/i)).toHaveValue('Protein Riegel');
+    });
+
+    const portionRadio = screen.getByRole('radio', { name: 'Portion' });
+    expect(portionRadio).toBeEnabled();
+    expect(portionRadio).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText(/anzahl portionen|number of portions/i)).toHaveValue(1);
+    expect(screen.getByLabelText(/kalorien|calories/i)).toHaveValue(180);
+    expect(screen.getByTestId('serving-size-badge')).toHaveTextContent('1 Riegel (45 g)');
+
+    // Switching to 100g restores exact per-100g database values (400 kcal)
+    await user.click(screen.getByRole('radio', { name: '100 g' }));
+    expect(screen.getByLabelText(/kalorien|calories/i)).toHaveValue(400);
+
+    // Switching back to Portion restores exact per-portion database values (180 kcal)
+    await user.click(portionRadio);
+    expect(screen.getByLabelText(/kalorien|calories/i)).toHaveValue(180);
+
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Protein Riegel')).toBeInTheDocument();
+    });
+
+    // 2. Scan product WITHOUT portion info -> 100g is preselected and Portion button is deactivated
+    await user.click(screen.getByRole('button', { name: /barcode scannen|scan barcode/i }));
+    await user.type(
+      screen.getByLabelText(/oder barcode manuell eingeben|or enter barcode manually/i),
+      '4001234567890',
+    );
+    await user.click(screen.getByRole('button', { name: /suchen|find/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/lebensmittelname|food name/i)).toHaveValue('Naturreis');
+    });
+
+    const disabledPortionRadio = screen.getByRole('radio', { name: 'Portion' });
+    expect(screen.getByRole('radio', { name: '100 g' })).toHaveAttribute('aria-checked', 'true');
+    expect(disabledPortionRadio).toBeDisabled();
+    expect(disabledPortionRadio).toHaveAttribute('aria-disabled', 'true');
+
+    // Attempting to click disabled Portion does not change selection
+    await user.click(disabledPortionRadio);
+    expect(screen.getByRole('radio', { name: '100 g' })).toHaveAttribute('aria-checked', 'true');
+    expect(disabledPortionRadio).toHaveAttribute('aria-checked', 'false');
+  });
 });

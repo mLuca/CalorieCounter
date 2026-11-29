@@ -51,6 +51,11 @@ export function upsertFoodCacheFromPortion(
     brand: portion.brand?.trim() || undefined,
     unit: portion.unit,
     nutrientsPerUnit: { ...portion.nutrientsPerUnit },
+    servingSize: portion.servingSize,
+    dbNutrientsPer100g: portion.dbNutrientsPer100g ? { ...portion.dbNutrientsPer100g } : undefined,
+    dbNutrientsPerPortion: portion.dbNutrientsPerPortion
+      ? { ...portion.dbNutrientsPerPortion }
+      : undefined,
     updatedAt: timestampIso,
   };
 
@@ -86,6 +91,13 @@ export function getEffectiveFoodCache(profile: UserProfileData): CachedFoodItem[
           brand: portion.brand?.trim() || undefined,
           unit: portion.unit,
           nutrientsPerUnit: { ...portion.nutrientsPerUnit },
+          servingSize: portion.servingSize,
+          dbNutrientsPer100g: portion.dbNutrientsPer100g
+            ? { ...portion.dbNutrientsPer100g }
+            : undefined,
+          dbNutrientsPerPortion: portion.dbNutrientsPerPortion
+            ? { ...portion.dbNutrientsPerPortion }
+            : undefined,
           updatedAt: meal.updatedAt || meal.createdAt,
         });
       }

@@ -119,6 +119,7 @@ const en = {
     nameLabel: 'Food name',
     namePlaceholder: 'e.g. Oats, Whole Milk',
     barcodeBadge: 'Barcode: {{barcode}}',
+    servingSizeBadge: 'Portion: {{size}}',
     unitLabel: 'Unit of weight',
     units: {
       '100g': '100 g',

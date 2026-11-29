@@ -50,8 +50,14 @@ export interface FoodPortion {
    * - when `unit === 'tbsp'`, measured in tablespoons (e.g. 2 means 2 tbsp)
    */
   amount: number;
-  /** Nutritional values per 1 reference unit (per 100g, per 1 cup, or per 1 tbsp) */
+  /** Nutritional values per 1 reference unit (per 100g, per 1 cup, per 1 tbsp, or per 1 portion) */
   nutrientsPerUnit: NutrientProfile;
+  /** Optional serving/portion description from Open Food Facts (e.g., "1 Riegel (45 g)") */
+  servingSize?: string;
+  /** Original per-100g values from Open Food Facts for lossless switching back from Portion */
+  dbNutrientsPer100g?: NutrientProfile;
+  /** Original per-portion values from Open Food Facts when available */
+  dbNutrientsPerPortion?: NutrientProfile;
 }
 
 export interface Meal {
@@ -83,6 +89,9 @@ export interface CachedFoodItem {
   brand?: string;
   unit: WeightUnit;
   nutrientsPerUnit: NutrientProfile;
+  servingSize?: string;
+  dbNutrientsPer100g?: NutrientProfile;
+  dbNutrientsPerPortion?: NutrientProfile;
   updatedAt: string;
 }
 

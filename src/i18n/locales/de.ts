@@ -119,6 +119,7 @@ const de = {
     nameLabel: 'Lebensmittelname',
     namePlaceholder: 'z. B. Haferflocken, Vollmilch',
     barcodeBadge: 'Barcode: {{barcode}}',
+    servingSizeBadge: 'Portion: {{size}}',
     unitLabel: 'Gewichtseinheit',
     units: {
       '100g': '100 g',

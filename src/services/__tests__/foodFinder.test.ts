@@ -101,4 +101,104 @@ describe('Open Food Facts food-finder service', () => {
       lookupFoodByBarcode('4008400404127', fetchMock as unknown as typeof fetch),
     ).rejects.toBeInstanceOf(FoodLookupNetworkError);
   });
+
+  it('extracts explicit *_serving portion nutrients and servingSize from Open Food Facts DE', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 1,
+        product: {
+          product_name_de: 'Protein Riegel',
+          brands: 'PowerBar',
+          serving_size: '1 Riegel (45 g)',
+          serving_quantity: 45,
+          serving_quantity_unit: 'g',
+          nutriments: {
+            'energy-kcal_100g': 400,
+            carbohydrates_100g: 40,
+            proteins_100g: 30,
+            fat_100g: 12,
+            'energy-kcal_serving': 180,
+            carbohydrates_serving: 18,
+            proteins_serving: 13.5,
+            fat_serving: 5.4,
+          },
+        },
+      }),
+    });
+
+    const result = await lookupFoodByBarcode('4029679000123', fetchMock as unknown as typeof fetch);
+
+    expect(fetchMock.mock.calls[0][0]).toContain('serving_size');
+    expect(result.servingSize).toBe('1 Riegel (45 g)');
+    expect(result.nutrientsPerPortion).toEqual({
+      calories: 180,
+      carbs: 18,
+      proteins: 13.5,
+      fats: 5.4,
+    });
+  });
+
+  it('derives portion nutrients from serving_quantity / serving_size on the World fallback endpoint when *_serving fields are absent', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 0 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 1,
+          product: {
+            product_name: 'Granola Bar',
+            serving_size: '1 bar (30 g)',
+            nutriments: {
+              'energy-kcal_100g': 500,
+              carbohydrates_100g: 60,
+              proteins_100g: 10,
+              fat_100g: 20,
+            },
+          },
+        }),
+      });
+
+    const result = await lookupFoodByBarcode('5449000000111', fetchMock as unknown as typeof fetch);
+
+    expect(result.source).toBe('openfoodfacts-world');
+    expect(result.servingSize).toBe('1 bar (30 g)');
+    expect(result.nutrientsPerPortion).toEqual({
+      calories: 150,
+      carbs: 18,
+      proteins: 3,
+      fats: 6,
+    });
+  });
+
+  it('omits nutrientsPerPortion when database has no serving/portion data', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 1,
+        product: {
+          product_name_de: 'Reis',
+          nutriments: {
+            'energy-kcal_100g': 350,
+            carbohydrates_100g: 78,
+            proteins_100g: 7,
+            fat_100g: 0.6,
+          },
+        },
+      }),
+    });
+
+    const result = await lookupFoodByBarcode('4001234567890', fetchMock as unknown as typeof fetch);
+
+    expect(result.nutrientsPerPortion).toBeUndefined();
+    expect(result.servingSize).toBeUndefined();
+  });
 });
