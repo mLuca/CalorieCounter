@@ -596,6 +596,21 @@ export function AppProvider({
     [mutateProfile],
   );
 
+  /**
+   * Resolves the automatic meal name when the user has not typed a custom name or picked
+   * a preset: uses the sole food item's name for 1-item meals, and falls back to the
+   * generic localized "Mahlzeit <Number>" / "Meal <Number>" for 0 or 2+ items.
+   */
+  const resolveAutoMealName = useCallback(
+    (portions: FoodPortion[], mealNumber: number): string => {
+      if (portions.length === 1 && portions[0].name.trim()) {
+        return portions[0].name.trim();
+      }
+      return i18n.t('meal.defaultName', { index: mealNumber });
+    },
+    [],
+  );
+
   const upsertPortion = useCallback(
     async (
       dateKey: string,
@@ -617,22 +632,42 @@ export function AppProvider({
               ? targetMeal.portions.map((p, idx) => (idx === portionIndex ? portion : p))
               : [...targetMeal.portions, portion];
 
+          const draftName =
+            draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
+
+          let nextName = targetMeal.name;
+          let nextIsAutoNamed = targetMeal.isAutoNamed;
+          if (targetMeal.isAutoNamed) {
+            if (draftName) {
+              nextName = draftName;
+              nextIsAutoNamed = false;
+            } else {
+              nextName = resolveAutoMealName(nextPortions, mealIndex + 1);
+              nextIsAutoNamed = true;
+            }
+          }
+
           const updatedMeal: Meal = {
             ...targetMeal,
+            name: nextName,
+            ...(nextIsAutoNamed !== undefined ? { isAutoNamed: nextIsAutoNamed } : {}),
             portions: nextPortions,
             updatedAt: now,
           };
           nextMeals = existingLog.meals.map((m, idx) => (idx === mealIndex ? updatedMeal : m));
         } else {
           // Meal does not exist yet: create it and append it to the end of the day's meals
-          const resolvedName =
-            draftMealNamesRef.current.get(mealId)?.trim() ||
-            fallbackMealName?.trim() ||
-            i18n.t('meal.defaultName', { index: existingLog.meals.length + 1 });
+          const customName =
+            draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
+          const isAutoNamed = customName.length === 0;
+          const resolvedName = isAutoNamed
+            ? resolveAutoMealName([portion], existingLog.meals.length + 1)
+            : customName;
 
           const newMeal: Meal = {
             id: mealId,
             name: resolvedName,
+            isAutoNamed,
             portions: [portion],
             createdAt: now,
             updatedAt: now,
@@ -659,7 +694,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile],
+    [mutateProfile, resolveAutoMealName],
   );
 
   const deletePortion = useCallback(
@@ -669,11 +704,15 @@ export function AppProvider({
         if (!existingLog) return profile;
 
         const now = new Date().toISOString();
-        const nextMeals = existingLog.meals.map((meal) => {
+        const nextMeals = existingLog.meals.map((meal, mealIdx) => {
           if (meal.id !== mealId) return meal;
+          const nextPortions = meal.portions.filter((p) => p.id !== portionId);
           return {
             ...meal,
-            portions: meal.portions.filter((p) => p.id !== portionId),
+            ...(meal.isAutoNamed
+              ? { name: resolveAutoMealName(nextPortions, mealIdx + 1) }
+              : {}),
+            portions: nextPortions,
             updatedAt: now,
           };
         });
@@ -690,7 +729,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile],
+    [mutateProfile, resolveAutoMealName],
   );
 
   const getDraftMealName = useCallback(

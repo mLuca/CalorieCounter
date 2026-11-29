@@ -46,18 +46,26 @@ export function AddMealPage() {
   const existingMeals = profile?.logs[dateKey]?.meals ?? [];
   const existingMeal = existingMeals.find((m) => m.id === resolvedMealId);
 
-  const [mealName, setMealName] = useState<string>(
-    () => existingMeal?.name ?? getDraftMealName(resolvedMealId) ?? '',
-  );
+  const [mealName, setMealName] = useState<string>(() => {
+    const draft = getDraftMealName(resolvedMealId);
+    if (draft !== undefined) return draft;
+    if (existingMeal && !existingMeal.isAutoNamed) return existingMeal.name;
+    return '';
+  });
   const [scannerOpen, setScannerOpen] = useState(false);
   const [lookupPending, setLookupPending] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (existingMeal) {
+    if (!existingMeal) return;
+    if (existingMeal.isAutoNamed) {
+      if (!getDraftMealName(resolvedMealId)) {
+        setMealName('');
+      }
+    } else {
       setMealName(existingMeal.name);
     }
-  }, [existingMeal]);
+  }, [existingMeal, resolvedMealId, getDraftMealName]);
 
   const portions = existingMeal?.portions ?? [];
   const totals = existingMeal
@@ -71,7 +79,10 @@ export function AddMealPage() {
 
   /**
    * Commits meal name changes (or creates a named meal) before returning to `daily-tracking-page`.
-   * If a brand-new meal has neither a custom name nor any portions, leaves the day unchanged.
+   * - If the user entered a name or picked a preset, preserves that exact name (`isAutoNamed: false`).
+   * - If left blank, defaults to the single food item's name when there is exactly 1 item,
+   *   otherwise defaults to the generic localized "Mahlzeit <Number>" (`isAutoNamed: true`).
+   * - If a brand-new meal has neither a custom name nor any portions, leaves the day unchanged.
    */
   const commitAndReturn = async () => {
     const trimmedName = mealName.trim();
@@ -79,14 +90,22 @@ export function AddMealPage() {
 
     if (shouldSave) {
       const now = new Date().toISOString();
-      const resolvedName =
-        trimmedName ||
-        existingMeal?.name ||
-        t('meal.defaultName', { index: existingMeals.length + 1 });
+      const existingIndex = existingMeal
+        ? existingMeals.findIndex((m) => m.id === existingMeal.id)
+        : -1;
+      const mealNumber = existingIndex >= 0 ? existingIndex + 1 : existingMeals.length + 1;
+
+      const isAutoNamed = trimmedName.length === 0;
+      const resolvedName = isAutoNamed
+        ? portions.length === 1 && portions[0].name.trim()
+          ? portions[0].name.trim()
+          : t('meal.defaultName', { index: mealNumber })
+        : trimmedName;
 
       const nextMeal: Meal = {
         id: resolvedMealId,
         name: resolvedName,
+        isAutoNamed,
         portions,
         createdAt: existingMeal?.createdAt ?? now,
         updatedAt: now,
@@ -180,7 +199,9 @@ export function AddMealPage() {
           type="text"
           value={mealName}
           onChange={(e) => handleNameChange(e.target.value)}
-          placeholder={t('meal.namePlaceholder')}
+          placeholder={
+            existingMeal?.isAutoNamed ? existingMeal.name : t('meal.namePlaceholder')
+          }
           className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
         />
 

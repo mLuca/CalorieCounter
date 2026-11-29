@@ -63,6 +63,8 @@ export interface FoodPortion {
 export interface Meal {
   id: string;
   name: string;
+  /** True when the name was auto-derived (single food name or "Mahlzeit <N>") rather than typed/selected by the user */
+  isAutoNamed?: boolean;
   portions: FoodPortion[];
   createdAt: string;
   updatedAt: string;
