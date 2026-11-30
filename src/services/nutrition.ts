@@ -73,9 +73,9 @@ export function calculatePortionTotals(portion: FoodPortion): NutrientProfile {
 }
 
 /**
- * Sums total nutrition across every food portion inside a meal.
+ * Sums total nutrition across every food portion inside a meal or favourite meal.
  */
-export function calculateMealTotals(meal: Meal): NutrientProfile {
+export function calculateMealTotals(meal: Pick<Meal, 'portions'>): NutrientProfile {
   const sum = meal.portions.reduce(
     (acc, portion) => {
       const totals = calculatePortionTotals(portion);

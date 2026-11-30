@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { Check, Loader2, Plus, ScanBarcode } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Info, Loader2, Plus, ScanBarcode, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageShell } from '../components/PageShell';
+import { SaveFavoriteModal } from '../components/SaveFavoriteModal';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
+import { checkFavoriteNameConflict } from '../services/favoriteMeals';
 import {
   FoodLookupNetworkError,
   FoodLookupServiceUnavailableError,
@@ -13,25 +16,39 @@ import {
   FoodNotFoundError,
 } from '../services/foodFinder';
 import { calculateMealTotals, calculatePortionTotals } from '../services/nutrition';
-import type { Meal } from '../types/models';
+import type { FavoriteMeal, FoodPortion, Meal } from '../types/models';
 import { parseSafeDateKey, toDateKey } from '../utils/dates';
 
+export interface AddMealPageProps {
+  mode?: 'meal' | 'favorite';
+}
+
 /**
- * Add / Edit Meal Page (`add-meal-page`).
+ * Add / Edit Meal Page (`add-meal-page`), shared between daily meals (`mode="meal"`)
+ * and favourite meal templates (`mode="favorite"`).
  *
- * - Preconfigures with saved meal data when opened from an existing meal.
+ * - Preconfigures with saved meal/favourite data when opened for an existing entry.
  * - Provides a barcode scanner button that resolves nutrients via Open Food Facts
  *   and opens `food-portion-page` prefilled with the identified product.
  * - Provides a `+` button that opens an empty `food-portion-page` for manual entry.
+ * - In daily meal mode, provides a "Save as favourite" trigger that always prompts for
+ *   the favourite name and handles identical-duplicate / overwrite conflicts.
  */
-export function AddMealPage() {
+export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { dateKey: routeDateKey, mealId } = useParams();
+  const { dateKey: routeDateKey, mealId, favoriteId } = useParams();
+  const [searchParams] = useSearchParams();
   const {
     profile,
     today,
+    favoriteMeals,
     upsertMeal,
+    deletePortion,
+    saveFavoriteMeal,
+    upsertFavoriteMeal,
+    deleteFavoriteMeal,
+    deleteFavoritePortion,
     getDraftMealName,
     setDraftMealName,
     clearDraftMealName,
@@ -39,16 +56,28 @@ export function AddMealPage() {
     playSound,
   } = useApp();
 
-  const safeDate = parseSafeDateKey(routeDateKey, today);
+  const isFavoriteMode = mode === 'favorite';
+  const safeDate = parseSafeDateKey(
+    isFavoriteMode ? (searchParams.get('date') ?? undefined) : routeDateKey,
+    today,
+  );
   const dateKey = toDateKey(safeDate);
-  const resolvedMealId = mealId ?? generateId();
+  const resolvedEntityId = (isFavoriteMode ? favoriteId : mealId) ?? generateId();
 
-  const existingMeals = profile?.logs[dateKey]?.meals ?? [];
-  const existingMeal = existingMeals.find((m) => m.id === resolvedMealId);
+  const existingMeals = !isFavoriteMode ? (profile?.logs[dateKey]?.meals ?? []) : [];
+  const existingMeal = !isFavoriteMode
+    ? existingMeals.find((m) => m.id === resolvedEntityId)
+    : undefined;
+  const existingFavorite = isFavoriteMode
+    ? favoriteMeals.find((f) => f.id === resolvedEntityId)
+    : undefined;
 
   const [mealName, setMealName] = useState<string>(() => {
-    const draft = getDraftMealName(resolvedMealId);
+    const draft = getDraftMealName(resolvedEntityId);
     if (draft !== undefined) return draft;
+    if (isFavoriteMode) {
+      return existingFavorite?.name ?? '';
+    }
     if (existingMeal && !existingMeal.isAutoNamed) return existingMeal.name;
     return '';
   });
@@ -56,36 +85,112 @@ export function AddMealPage() {
   const [lookupPending, setLookupPending] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
+  // Favourite-related UI states
+  const [saveFavoriteModalOpen, setSaveFavoriteModalOpen] = useState(false);
+  const [savedFavoriteNotice, setSavedFavoriteNotice] = useState<string | null>(null);
+  const [favoriteNameError, setFavoriteNameError] = useState(false);
+  const [favoriteConflictInfo, setFavoriteConflictInfo] = useState<string | null>(null);
+  const [pendingOverwriteFavorite, setPendingOverwriteFavorite] = useState<FavoriteMeal | null>(
+    null,
+  );
+  const [deleteFavoriteDialogOpen, setDeleteFavoriteDialogOpen] = useState(false);
+  const [portionPendingDelete, setPortionPendingDelete] = useState<FoodPortion | null>(null);
+
   useEffect(() => {
+    if (isFavoriteMode) {
+      if (!existingFavorite) return;
+      if (getDraftMealName(resolvedEntityId) === undefined) {
+        setMealName(existingFavorite.name);
+      }
+      return;
+    }
+
     if (!existingMeal) return;
     if (existingMeal.isAutoNamed) {
-      if (!getDraftMealName(resolvedMealId)) {
+      if (!getDraftMealName(resolvedEntityId)) {
         setMealName('');
       }
     } else {
       setMealName(existingMeal.name);
     }
-  }, [existingMeal, resolvedMealId, getDraftMealName]);
+  }, [isFavoriteMode, existingFavorite, existingMeal, resolvedEntityId, getDraftMealName]);
 
-  const portions = existingMeal?.portions ?? [];
-  const totals = existingMeal
-    ? calculateMealTotals(existingMeal)
-    : { calories: 0, carbs: 0, proteins: 0, fats: 0 };
+  const portions = isFavoriteMode
+    ? (existingFavorite?.portions ?? [])
+    : (existingMeal?.portions ?? []);
+  const totals =
+    portions.length > 0
+      ? calculateMealTotals({ portions })
+      : { calories: 0, carbs: 0, proteins: 0, fats: 0 };
+
+  const returnPath = isFavoriteMode ? `/favorites?date=${dateKey}` : `/day/${dateKey}`;
+  const buildPortionPath = (portionId: string) =>
+    isFavoriteMode
+      ? `/favorites/${resolvedEntityId}/portion/${portionId}?date=${dateKey}`
+      : `/day/${dateKey}/meal/${resolvedEntityId}/portion/${portionId}`;
 
   const handleNameChange = (nextName: string) => {
     setMealName(nextName);
-    setDraftMealName(resolvedMealId, nextName);
+    setDraftMealName(resolvedEntityId, nextName);
+    setFavoriteNameError(false);
+    setFavoriteConflictInfo(null);
   };
 
   /**
-   * Commits meal name changes (or creates a named meal) before returning to `daily-tracking-page`.
-   * - If the user entered a name or picked a preset, preserves that exact name (`isAutoNamed: false`).
-   * - If left blank, defaults to the single food item's name when there is exactly 1 item,
-   *   otherwise defaults to the generic localized "Mahlzeit <Number>" (`isAutoNamed: true`).
-   * - If a brand-new meal has neither a custom name nor any portions, leaves the day unchanged.
+   * Commits meal or favourite changes before returning to the parent page.
+   * - In `favorite` mode: requires a non-empty name if anything is being saved and
+   *   enforces identical/overwrite duplicate rules.
+   * - In `meal` mode: preserves `isUnmodifiedFavorite` if the user made no changes,
+   *   clears it as soon as the name changes, and retains default auto-naming rules.
    */
   const commitAndReturn = async () => {
     const trimmedName = mealName.trim();
+
+    if (isFavoriteMode) {
+      const shouldSave = Boolean(existingFavorite || portions.length > 0 || trimmedName.length > 0);
+      if (!shouldSave) {
+        clearDraftMealName(resolvedEntityId);
+        navigate(returnPath);
+        return;
+      }
+
+      if (trimmedName.length === 0) {
+        setFavoriteNameError(true);
+        playSound('error');
+        return;
+      }
+
+      const conflict = checkFavoriteNameConflict(
+        favoriteMeals,
+        trimmedName,
+        portions,
+        resolvedEntityId,
+      );
+      if (conflict.kind === 'identical') {
+        setFavoriteConflictInfo(conflict.existing.name);
+        playSound('error');
+        return;
+      }
+      if (conflict.kind === 'different') {
+        setPendingOverwriteFavorite(conflict.existing);
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const nextFavorite: FavoriteMeal = {
+        id: resolvedEntityId,
+        name: trimmedName,
+        portions,
+        createdAt: existingFavorite?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await upsertFavoriteMeal(nextFavorite);
+      clearDraftMealName(resolvedEntityId);
+      playSound('save');
+      navigate(returnPath);
+      return;
+    }
+
     const shouldSave = Boolean(existingMeal || portions.length > 0 || trimmedName.length > 0);
 
     if (shouldSave) {
@@ -102,20 +207,30 @@ export function AddMealPage() {
           : t('meal.defaultName', { index: mealNumber })
         : trimmedName;
 
+      // Preserve the unmodified-favourite badge only if the user did not change the name
+      const keepUnmodifiedFavorite = Boolean(
+        existingMeal?.isUnmodifiedFavorite &&
+          !isAutoNamed &&
+          trimmedName === existingMeal.name.trim(),
+      );
+
       const nextMeal: Meal = {
-        id: resolvedMealId,
+        id: resolvedEntityId,
         name: resolvedName,
         isAutoNamed,
+        ...(existingMeal?.isUnmodifiedFavorite !== undefined
+          ? { isUnmodifiedFavorite: keepUnmodifiedFavorite }
+          : {}),
         portions,
         createdAt: existingMeal?.createdAt ?? now,
         updatedAt: now,
       };
       await upsertMeal(dateKey, nextMeal);
-      clearDraftMealName(resolvedMealId);
+      clearDraftMealName(resolvedEntityId);
       playSound('save');
     }
 
-    navigate(`/day/${dateKey}`);
+    navigate(returnPath);
   };
 
   useHardwareBackButton(() => {
@@ -124,24 +239,62 @@ export function AddMealPage() {
 
   if (!profile) return null;
 
+  const handleConfirmOverwriteFavorite = async () => {
+    if (!pendingOverwriteFavorite) return;
+    const now = new Date().toISOString();
+    const nextFavorite: FavoriteMeal = {
+      id: resolvedEntityId,
+      name: mealName.trim(),
+      portions,
+      createdAt: existingFavorite?.createdAt ?? now,
+      updatedAt: now,
+    };
+    await upsertFavoriteMeal(nextFavorite, pendingOverwriteFavorite.id);
+    clearDraftMealName(resolvedEntityId);
+    setPendingOverwriteFavorite(null);
+    playSound('save');
+    navigate(returnPath);
+  };
+
+  const handleConfirmDeleteFavorite = async () => {
+    setDeleteFavoriteDialogOpen(false);
+    if (existingFavorite) {
+      await deleteFavoriteMeal(existingFavorite.id);
+    }
+    clearDraftMealName(resolvedEntityId);
+    playSound('delete');
+    navigate(returnPath);
+  };
+
+  const handleConfirmDeletePortion = async () => {
+    if (!portionPendingDelete) return;
+    if (isFavoriteMode) {
+      await deleteFavoritePortion(resolvedEntityId, portionPendingDelete.id);
+    } else {
+      await deletePortion(dateKey, resolvedEntityId, portionPendingDelete.id);
+    }
+    playSound('delete');
+    setPortionPendingDelete(null);
+  };
+
   const handleOpenEmptyPortion = () => {
-    setDraftMealName(resolvedMealId, mealName);
+    setDraftMealName(resolvedEntityId, mealName);
     playSound('click');
     const portionId = generateId();
-    navigate(`/day/${dateKey}/meal/${resolvedMealId}/portion/${portionId}`);
+    navigate(buildPortionPath(portionId));
   };
 
   const handleBarcodeDetected = async (barcode: string) => {
     setScannerOpen(false);
     setLookupError(null);
     setLookupPending(true);
-    setDraftMealName(resolvedMealId, mealName);
+    setDraftMealName(resolvedEntityId, mealName);
 
     try {
       const result = await lookupBarcode(barcode);
       playSound('scan');
       const portionId = generateId();
-      navigate(`/day/${dateKey}/meal/${resolvedMealId}/portion/${portionId}`, {
+      navigate(buildPortionPath(portionId), {
         state: { prefill: result },
       });
     } catch (err) {
@@ -171,56 +324,124 @@ export function AddMealPage() {
     t('meal.presets.snack'),
   ];
 
+  const defaultFavoritePromptName =
+    mealName.trim() ||
+    (existingMeal?.name ?? (portions.length === 1 ? portions[0].name.trim() : ''));
+
+  const pageTitle = isFavoriteMode
+    ? existingFavorite
+      ? t('favorites.editTitle')
+      : t('favorites.createTitle')
+    : existingMeal
+      ? t('meal.editTitle')
+      : t('meal.addTitle');
+
   return (
     <PageShell
-      title={existingMeal ? t('meal.editTitle') : t('meal.addTitle')}
+      title={pageTitle}
       onBack={() => void commitAndReturn()}
       rightSlot={
-        <button
-          type="button"
-          onClick={() => void commitAndReturn()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
-        >
-          <Check className="h-4 w-4" />
-          {t('meal.doneButton')}
-        </button>
+        !isFavoriteMode ? (
+          <button
+            type="button"
+            disabled={portions.length === 0}
+            onClick={() => {
+              setSavedFavoriteNotice(null);
+              playSound('click');
+              setSaveFavoriteModalOpen(true);
+            }}
+            aria-label={t('favorites.saveAsFavorite')}
+            title={t('favorites.saveAsFavorite')}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-600 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-400 dark:hover:bg-amber-900/50"
+          >
+            <Star className="h-4 w-4" />
+          </button>
+        ) : existingFavorite ? (
+          <button
+            type="button"
+            onClick={() => setDeleteFavoriteDialogOpen(true)}
+            aria-label={t('favorites.deleteAria', { name: existingFavorite.name })}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        ) : undefined
       }
     >
-      {/* Meal name & quick presets */}
+      {savedFavoriteNotice && (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
+        >
+          <Star className="h-4 w-4 shrink-0 text-amber-500" />
+          <span>{savedFavoriteNotice}</span>
+        </div>
+      )}
+
+      {/* Meal / Favourite name & quick presets */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <label
           htmlFor="meal-name-input"
           className="block text-sm font-medium text-slate-700 dark:text-slate-300"
         >
-          {t('meal.nameLabel')}
+          {isFavoriteMode ? t('favorites.nameLabel') : t('meal.nameLabel')}
         </label>
         <input
           id="meal-name-input"
           type="text"
           value={mealName}
+          aria-invalid={favoriteNameError}
           onChange={(e) => handleNameChange(e.target.value)}
           placeholder={
-            existingMeal?.isAutoNamed ? existingMeal.name : t('meal.namePlaceholder')
+            favoriteNameError
+              ? t('favorites.nameRequired')
+              : isFavoriteMode
+                ? t('favorites.namePlaceholder')
+                : existingMeal?.isAutoNamed
+                  ? existingMeal.name
+                  : t('meal.namePlaceholder')
           }
-          className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          className={`mt-1.5 w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm outline-none focus:ring-2 dark:bg-slate-950 ${
+            favoriteNameError
+              ? 'border-rose-500 text-rose-600 placeholder:text-rose-500 focus:border-rose-500 focus:ring-rose-500/20 dark:border-rose-500 dark:text-rose-400'
+              : 'border-slate-300 text-slate-900 focus:border-emerald-500 focus:ring-emerald-500/20 dark:border-slate-700 dark:text-slate-100'
+          }`}
         />
 
-        <div className="mt-3 flex flex-wrap gap-2">
-          {presetNames.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => handleNameChange(preset)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                mealName === preset
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                  : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:text-slate-400'
-              }`}
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
+        {favoriteNameError && (
+          <p role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
+            {t('favorites.nameRequired')}
+          </p>
+        )}
+
+        {favoriteConflictInfo && (
+          <div
+            role="status"
+            className="mt-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/50 dark:text-sky-200"
+          >
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{t('favorites.alreadyExistsMessage', { name: favoriteConflictInfo })}</span>
+          </div>
+        )}
+
+        {!isFavoriteMode && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {presetNames.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => handleNameChange(preset)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                  mealName === preset
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:text-slate-400'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Food portions list with Barcode Scanner & Manual '+' icons */}
@@ -287,17 +508,18 @@ export function AddMealPage() {
                   : `${portion.amount} × ${t(`portion.units.${portion.unit}`)}`;
 
               return (
-                <li key={portion.id}>
+                <li
+                  key={portion.id}
+                  className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs transition hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-700"
+                >
                   <button
                     type="button"
                     onClick={() => {
-                      setDraftMealName(resolvedMealId, mealName);
+                      setDraftMealName(resolvedEntityId, mealName);
                       playSound('click');
-                      navigate(
-                        `/day/${dateKey}/meal/${resolvedMealId}/portion/${portion.id}`,
-                      );
+                      navigate(buildPortionPath(portion.id));
                     }}
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-700"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                   >
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-slate-900 dark:text-slate-100">
@@ -311,6 +533,15 @@ export function AddMealPage() {
                     <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-bold tabular-nums text-slate-800 dark:bg-slate-800 dark:text-slate-100">
                       {Math.round(pTotals.calories)} {t('common.kcal')}
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPortionPendingDelete(portion)}
+                    aria-label={t('meal.deletePortionAria', { name: portion.name })}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                  >
+                    <Trash2 className="h-4 w-4" />
                   </button>
                 </li>
               );
@@ -352,6 +583,53 @@ export function AddMealPage() {
         onDetected={(code) => void handleBarcodeDetected(code)}
         onClose={() => setScannerOpen(false)}
       />
+
+      <ConfirmDialog
+        open={portionPendingDelete !== null}
+        title={t('meal.deletePortionTitle')}
+        message={t('meal.deletePortionMessage', { name: portionPendingDelete?.name ?? '' })}
+        onConfirm={() => void handleConfirmDeletePortion()}
+        onCancel={() => setPortionPendingDelete(null)}
+      />
+
+      {!isFavoriteMode && (
+        <SaveFavoriteModal
+          open={saveFavoriteModalOpen}
+          initialName={defaultFavoritePromptName}
+          portions={portions}
+          existingFavorites={favoriteMeals}
+          onSave={async (favName, overwriteId) => {
+            await saveFavoriteMeal(favName, portions, overwriteId);
+            playSound('save');
+            setSavedFavoriteNotice(t('favorites.savedNotice', { name: favName }));
+          }}
+          onClose={() => setSaveFavoriteModalOpen(false)}
+        />
+      )}
+
+      {isFavoriteMode && (
+        <>
+          <ConfirmDialog
+            open={pendingOverwriteFavorite !== null}
+            title={t('favorites.overwriteTitle')}
+            message={t('favorites.overwriteMessage', {
+              name: pendingOverwriteFavorite?.name ?? '',
+            })}
+            confirmLabel={t('favorites.overwriteButton')}
+            destructive={false}
+            onConfirm={() => void handleConfirmOverwriteFavorite()}
+            onCancel={() => setPendingOverwriteFavorite(null)}
+          />
+
+          <ConfirmDialog
+            open={deleteFavoriteDialogOpen}
+            title={t('favorites.deleteTitle')}
+            message={t('favorites.deleteMessage', { name: existingFavorite?.name ?? '' })}
+            onConfirm={() => void handleConfirmDeleteFavorite()}
+            onCancel={() => setDeleteFavoriteDialogOpen(false)}
+          />
+        </>
+      )}
     </PageShell>
   );
 }

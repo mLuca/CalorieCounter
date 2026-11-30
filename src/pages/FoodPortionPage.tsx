@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Loader2, PenLine, ScanBarcode, Search, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -64,31 +64,48 @@ function formatSearchResultTitle(item: FoodLookupResult): string {
  * - When editing an existing food item and clearing its name, highlights the name input
  *   with a red border + red placeholder message and deactivates Apply.
  */
-export function FoodPortionPage() {
+export interface FoodPortionPageProps {
+  mode?: 'meal' | 'favorite';
+}
+
+export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const { dateKey: routeDateKey, mealId, portionId } = useParams();
+  const [searchParams] = useSearchParams();
+  const { dateKey: routeDateKey, mealId, favoriteId, portionId } = useParams();
   const {
     profile,
     today,
     cachedFoods,
+    favoriteMeals,
     lookupBarcode,
     searchFoods,
     upsertPortion,
     deletePortion,
+    upsertFavoritePortion,
+    deleteFavoritePortion,
     getDraftMealName,
     playSound,
   } = useApp();
 
-  const safeDate = parseSafeDateKey(routeDateKey, today);
+  const isFavoriteMode = mode === 'favorite';
+  const safeDate = parseSafeDateKey(
+    isFavoriteMode ? (searchParams.get('date') ?? undefined) : routeDateKey,
+    today,
+  );
   const dateKey = toDateKey(safeDate);
-  const resolvedMealId = mealId ?? generateId();
+  const resolvedParentId = (isFavoriteMode ? favoriteId : mealId) ?? generateId();
   const resolvedPortionId = portionId ?? generateId();
+  const parentPath = isFavoriteMode
+    ? `/favorites/${resolvedParentId}?date=${dateKey}`
+    : `/day/${dateKey}/meal/${resolvedParentId}`;
 
   const prefill = (location.state as PortionLocationState | null)?.prefill;
-  const existingMeal = profile?.logs[dateKey]?.meals.find((m) => m.id === resolvedMealId);
-  const existingPortion = existingMeal?.portions.find((p) => p.id === resolvedPortionId);
+  const existingParentPortions = isFavoriteMode
+    ? favoriteMeals.find((f) => f.id === resolvedParentId)?.portions
+    : profile?.logs[dateKey]?.meals.find((m) => m.id === resolvedParentId)?.portions;
+  const existingPortion = existingParentPortions?.find((p) => p.id === resolvedPortionId);
 
   // When a fresh barcode lookup includes serving/portion data, preselect `portion` (amount 1)
   const initialHasPrefillPortion = Boolean(!existingPortion && prefill?.nutrientsPerPortion);
@@ -236,11 +253,11 @@ export function FoodPortionPage() {
     dbNutrientsPerPortion,
   ]);
 
-  // Exiting without pressing Apply discards unsaved changes and navigates back to add-meal-page
+  // Exiting without pressing Apply discards unsaved changes and navigates back to the parent editor
   const handleBack = useCallback(() => {
     playSound('click');
-    navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
-  }, [playSound, navigate, dateKey, resolvedMealId]);
+    navigate(parentPath);
+  }, [playSound, navigate, parentPath]);
 
   // LIFO hardware back registration: page handler first, then search overlay on top when open
   useHardwareBackButton(handleBack, true);
@@ -464,23 +481,35 @@ export function FoodPortionPage() {
 
   const handleApply = async () => {
     if (isApplyDisabled) return;
-    await upsertPortion(
-      dateKey,
-      resolvedMealId,
-      buildCurrentPortion(),
-      getDraftMealName(resolvedMealId),
-    );
+    if (isFavoriteMode) {
+      await upsertFavoritePortion(
+        resolvedParentId,
+        buildCurrentPortion(),
+        getDraftMealName(resolvedParentId),
+      );
+    } else {
+      await upsertPortion(
+        dateKey,
+        resolvedParentId,
+        buildCurrentPortion(),
+        getDraftMealName(resolvedParentId),
+      );
+    }
     playSound('save');
-    navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
+    navigate(parentPath);
   };
 
   const handleConfirmDelete = async () => {
     setDeleteDialogOpen(false);
     if (existingPortion) {
-      await deletePortion(dateKey, resolvedMealId, resolvedPortionId);
+      if (isFavoriteMode) {
+        await deleteFavoritePortion(resolvedParentId, resolvedPortionId);
+      } else {
+        await deletePortion(dateKey, resolvedParentId, resolvedPortionId);
+      }
     }
     playSound('delete');
-    navigate(`/day/${dateKey}/meal/${resolvedMealId}`);
+    navigate(parentPath);
   };
 
   const amountLabel =

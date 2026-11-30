@@ -71,13 +71,21 @@ export interface StorageAdapter {
 |---|---|---|
 | `/auth` | `AuthPage` | Welcome onboarding (when 0 profiles exist) or sign-in |
 | `/switch-user` | `AuthPage` (`switchMode`) | Password-protected switching to another profile or creating a new one |
-| `/day/:dateKey` | `DailyTrackingPage` | Daily calorie & macro breakdown, day navigation (clamped to today), meal list |
-| `/day/:dateKey/meal/:mealId` | `AddMealPage` | Create or edit meal, scan barcode, add manual food portion |
+| `/day/:dateKey` | `DailyTrackingPage` | Daily calorie & macro breakdown, day navigation (clamped to today), meal list, multi-add favourite picker |
+| `/day/:dateKey/meal/:mealId` | `AddMealPage` | Create or edit meal (commits on Back), scan barcode, add/delete food portions with confirmation, save meal as favourite |
 | `/day/:dateKey/meal/:mealId/portion/:portionId` | `FoodPortionPage` | Configure food name, search Open Food Facts by name/brand, select unit/amount/nutrients; saves explicitly via Apply button; delete with confirmation |
+| `/favorites` | `FavoritesPage` | Dedicated manager for saved favourite meals (search, create, edit, delete with confirmation) |
+| `/favorites/:favoriteId` | `AddMealPage` (`mode="favorite"`) | Create or edit a favourite meal template reusing the full meal & barcode-scanning editor |
+| `/favorites/:favoriteId/portion/:portionId` | `FoodPortionPage` (`mode="favorite"`) | Configure food portions inside a favourite meal template |
 | `/calendar` | `CalendarPage` | Monthly visual overview (green/red/unmarked), year dropdown, no future navigation |
 | `/settings` | `SettingsPage` | Calorie limit, DE/EN language, Light/Dark/System theme, sound effects toggle |
 
 - **Sequential Encrypted Writes**: `AppContext` serializes profile re-encryption writes through an internal promise queue (`persistQueueRef`) while applying optimistic in-memory updates immediately so rapid edits never race or drop data.
+- **Favourite Meals (`src/services/favoriteMeals.ts`, `FavoritesPage`, `FavoritePickerModal`, `SaveFavoriteModal`)**:
+  - Stored encrypted inside `UserProfileData.favoriteMeals` as reusable templates (`id`, `name`, `portions`, timestamps).
+  - Adding a favourite to a day creates an **independent deep copy** (fresh meal and portion IDs) so editing a logged meal or updating a favourite later never alters historical records. The picker's per-row `+` button inserts copies immediately without closing the overlay so multiple favourites can be added in one session.
+  - Imported meals carry `Meal.isUnmodifiedFavorite = true`, rendering an **outlined star** in front of the meal name on `DailyTrackingPage` until the user edits the meal in any way (renaming it or adding/modifying/removing a portion), at which point the star disappears. Merely inspecting the meal preserves the star.
+  - Saving a meal as a favourite always prompts for a name and checks for conflicts case-insensitively: identical name + identical items/portions displays an informational notice without creating a duplicate, while identical name + differing items/portions asks the user whether to overwrite.
 - **Explicit Save on `FoodPortionPage` (`Apply` button)**: Changes on `FoodPortionPage` are persisted only when the user presses the **Apply** button at the bottom. Navigating back discards unsaved edits (and creates no meal when entered via `+` without a food name). When editing an existing food item and clearing its name, the name input displays a red border and red required-name placeholder while **Apply** is functionally and visually disabled.
 - **Default Meal Naming (`AddMealPage`, `AppContext`)**: When the user leaves the meal name blank (neither typing a custom name nor choosing a preset such as *Frühstück* / *Snack*), `Meal.isAutoNamed` is set to `true`: meals containing exactly 1 food item default to that food item's name, while meals with 0 or 2+ food items default to the generic localized `"Mahlzeit <Number>"` / `"Meal <Number>"` (updating dynamically if portions are added or removed). Entering any custom text or selecting a preset clears `isAutoNamed` and preserves the user's exact meal name.
 - **Android Hardware Back Button / Gesture Hierarchy (`@capacitor/app`, `src/services/appNavigationService.ts`, `useHardwareBackButton`)**:

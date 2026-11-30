@@ -6,12 +6,13 @@ import {
   ChevronRight,
   Plus,
   Settings,
+  Star,
   Trash2,
-  Users,
   Utensils,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FavoritePickerModal } from '../components/FavoritePickerModal';
 import { PageShell } from '../components/PageShell';
 import { useApp } from '../context/AppContext';
 import { generateId } from '../services/crypto';
@@ -37,9 +38,10 @@ export function DailyTrackingPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { dateKey: routeDateKey } = useParams();
-  const { profile, today, deleteMeal, playSound } = useApp();
+  const { profile, today, favoriteMeals, deleteMeal, addFavoriteMealToDay, playSound } = useApp();
 
   const [mealPendingDelete, setMealPendingDelete] = useState<Meal | null>(null);
+  const [favoritePickerOpen, setFavoritePickerOpen] = useState(false);
 
   if (!profile) return null;
 
@@ -83,23 +85,23 @@ export function DailyTrackingPage() {
             type="button"
             onClick={() => {
               playSound('click');
+              navigate(`/favorites?date=${dateKey}`);
+            }}
+            aria-label={t('daily.openFavorites')}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <Star className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound('click');
               navigate(`/calendar?date=${dateKey}`);
             }}
             aria-label={t('daily.openCalendar')}
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <Calendar className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSound('click');
-              navigate('/switch-user');
-            }}
-            aria-label={t('daily.switchUser')}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            <Users className="h-5 w-5" />
           </button>
           <button
             type="button"
@@ -236,20 +238,42 @@ export function DailyTrackingPage() {
         </div>
       </section>
 
+      {/* Visual horizontal divider between daily summary and meals list */}
+      <hr
+        data-testid="daily-meals-divider"
+        className="my-6 border-t border-slate-200 dark:border-slate-800"
+      />
+
       {/* Add meal button + meal list */}
-      <section className="mt-6">
-        <div className="mb-3 flex items-center justify-between gap-3">
+      <section>
+        <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             {t('daily.mealsHeading')}
           </h2>
-          <button
-            type="button"
-            onClick={handleAddMeal}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" />
-            {t('daily.addMeal')}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setFavoritePickerOpen(true);
+              }}
+              aria-label={t('daily.addFromFavorites')}
+              title={t('daily.addFromFavorites')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-sm font-semibold text-amber-700 shadow-xs transition hover:bg-amber-100 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/50"
+            >
+              <Star className="h-4 w-4" />
+              <span className="hidden sm:inline">{t('favorites.pickerButtonShort')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddMeal}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+            >
+              <Plus className="h-4 w-4" />
+              {t('daily.addMeal')}
+            </button>
+          </div>
         </div>
 
         {meals.length === 0 ? (
@@ -277,8 +301,15 @@ export function DailyTrackingPage() {
                     className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-900 dark:text-slate-100">
-                        {meal.name}
+                      <p className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                        {meal.isUnmodifiedFavorite && (
+                          <Star
+                            className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400"
+                            aria-label={t('favorites.importedBadgeAria')}
+                            data-testid={`meal-favorite-star-${meal.id}`}
+                          />
+                        )}
+                        <span className="truncate">{meal.name}</span>
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                         {t('daily.portionsCount', { count: meal.portions.length })}
@@ -303,6 +334,21 @@ export function DailyTrackingPage() {
           </ul>
         )}
       </section>
+
+      <FavoritePickerModal
+        open={favoritePickerOpen}
+        favorites={favoriteMeals}
+        onAddFavorite={async (fav) => {
+          await addFavoriteMealToDay(dateKey, fav.id);
+          playSound('save');
+        }}
+        onManageFavorites={() => {
+          setFavoritePickerOpen(false);
+          playSound('click');
+          navigate(`/favorites?date=${dateKey}`);
+        }}
+        onClose={() => setFavoritePickerOpen(false)}
+      />
 
       <ConfirmDialog
         open={mealPendingDelete !== null}
