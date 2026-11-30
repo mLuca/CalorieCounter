@@ -180,7 +180,9 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.click(screen.getByRole('button', { name: 'Zurück' }));
 
     // 7. Trashbin on meal asks before deletion -> canceling preserves meal, confirming deletes it
-    await user.click(screen.getByRole('button', { name: 'Mahlzeit Frühstück löschen' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Mahlzeit Frühstück löschen' }),
+    );
     const cancelDialog = screen.getByRole('dialog');
     await user.click(within(cancelDialog).getByRole('button', { name: 'Abbrechen' }));
     expect(screen.getByText('Frühstück')).toBeInTheDocument();
@@ -285,7 +287,7 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.click(screen.getByRole('button', { name: 'Mahlzeit hinzufügen' }));
     await user.type(screen.getByLabelText('Name der Mahlzeit'), 'Alice Müsli');
     await user.click(screen.getByRole('button', { name: 'Zurück' }));
-    expect(screen.getByText('Alice Müsli')).toBeInTheDocument();
+    expect(await screen.findByText('Alice Müsli')).toBeInTheDocument();
 
     // Switch user via Settings -> create User 2 (Bob)
     await user.click(screen.getByRole('button', { name: 'Einstellungen öffnen' }));

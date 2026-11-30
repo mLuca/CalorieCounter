@@ -50,7 +50,8 @@ describe('Android debug build scripts (build_debug_win / build_debug_linux)', ()
     expect(ci).toContain('npm run build');
     expect(ci).toContain('npm run cap:sync');
     expect(ci).toContain('./gradlew assembleDebug');
-    expect(ci).toContain('actions/upload-artifact@v4');
+    expect(ci).toContain('actions/setup-java@v5');
+    expect(ci).toContain('actions/upload-artifact@v6');
     expect(ci).toContain('android/app/build/outputs/apk/debug/app-debug.apk');
   });
 });

@@ -141,7 +141,9 @@ describe('Favourite Meals end-to-end flows', () => {
     // Return to daily page via Back (no Done button on AddMealPage), open Favourites page, and confirm there is still 1 favourite with updated kcal (360 + 30 = 390)
     expect(screen.queryByRole('button', { name: /^fertig$|^done$/i })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /zurück|back/i }));
-    await user.click(screen.getByRole('button', { name: /favoriten öffnen|open favourites/i }));
+    await user.click(
+      await screen.findByRole('button', { name: /favoriten öffnen|open favourites/i }),
+    );
     const favList = screen.getByTestId('favorites-list');
     expect(within(favList).getAllByRole('listitem')).toHaveLength(1);
     expect(within(favList).getByText('Power Porridge')).toBeInTheDocument();
@@ -233,6 +235,7 @@ describe('Favourite Meals end-to-end flows', () => {
     await user.clear(amountInput);
     await user.type(amountInput, '300'); // +100 kcal -> 500 kcal total for this day's meal
     await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
+    await screen.findByText('Joghurt');
     await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     await waitFor(() => {
@@ -270,8 +273,9 @@ describe('Favourite Meals end-to-end flows', () => {
       expect(screen.queryByText('Whey')).not.toBeInTheDocument();
     });
     await user.click(screen.getByRole('button', { name: /zurück|back/i }));
+    const updatedMealList = await screen.findByTestId('meal-list');
     expect(
-      within(screen.getByTestId('meal-list')).queryByLabelText(
+      within(updatedMealList).queryByLabelText(
         /aus favorit hinzugefügt|added from favourite/i,
       ),
     ).not.toBeInTheDocument();
@@ -312,6 +316,7 @@ describe('Favourite Meals end-to-end flows', () => {
       expect(screen.getByLabelText(/lebensmittelname|food name/i)).toHaveValue('Bio Müsli');
     });
     await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
+    await screen.findByText('Bio Müsli');
     await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     await waitFor(() => {
@@ -338,6 +343,7 @@ describe('Favourite Meals end-to-end flows', () => {
     await user.clear(amt);
     await user.type(amt, '200');
     await user.click(screen.getByRole('button', { name: /übernehmen|apply/i }));
+    await screen.findByText('Bio Müsli');
     await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     await waitFor(() => {
