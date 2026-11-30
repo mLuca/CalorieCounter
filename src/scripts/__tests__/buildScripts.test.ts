@@ -38,4 +38,19 @@ describe('Android debug build scripts (build_debug_win / build_debug_linux)', ()
     expect(sh).toContain('app-debug.apk');
     expect(sh).toContain('-d install -r');
   });
+
+  it('configures .github/workflows/ci.yml with PR checks for tests/web build and Android APK artifact upload', () => {
+    const ci = readFileSync(resolve(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+
+    expect(ci).toContain('pull_request:');
+    expect(ci).toContain('branches: [main]');
+    expect(ci).toContain('test-and-web-build:');
+    expect(ci).toContain('android-build:');
+    expect(ci).toContain('npm test');
+    expect(ci).toContain('npm run build');
+    expect(ci).toContain('npm run cap:sync');
+    expect(ci).toContain('./gradlew assembleDebug');
+    expect(ci).toContain('actions/upload-artifact@v4');
+    expect(ci).toContain('android/app/build/outputs/apk/debug/app-debug.apk');
+  });
 });

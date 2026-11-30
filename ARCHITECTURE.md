@@ -109,3 +109,4 @@ export interface StorageAdapter {
   - Date formatting, future-date/month/year clamping, Monday-first calendar grid
   - Sound service toggle gating
   - End-to-end UI feature tests covering onboarding, barcode scan → portion auto-save, meal CRUD with delete confirmations, preferences, calendar navigation, and password-protected user switching.
+- **Continuous Integration (`.github/workflows/ci.yml`)**: Runs automatically on pull requests targeting `main` and pushes to `main` via two parallel jobs — **Test & Web Build** (`npm test` + `npm run build`) and **Android Debug Build** (`npm run cap:sync` + `./gradlew assembleDebug`, uploading `calorie-counter-debug-apk` as a downloadable artifact).
