@@ -78,7 +78,7 @@ describe('Default meal naming rules', () => {
     expect(mealNameInput).toHaveValue('');
     expect(mealNameInput).toHaveAttribute('placeholder', 'Banane');
 
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
     const mealList = await screen.findByTestId('meal-list');
     expect(within(mealList).getByText('Banane')).toBeInTheDocument();
 
@@ -89,7 +89,7 @@ describe('Default meal naming rules', () => {
       'placeholder',
       'Mahlzeit 1',
     );
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     const mealListAfterTwo = await screen.findByTestId('meal-list');
     expect(within(mealListAfterTwo).getByText('Mahlzeit 1')).toBeInTheDocument();
@@ -104,7 +104,7 @@ describe('Default meal naming rules', () => {
     await waitFor(() => {
       expect(screen.queryByText('Apfel')).not.toBeInTheDocument();
     });
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     const mealListAfterDelete = await screen.findByTestId('meal-list');
     expect(within(mealListAfterDelete).getByText('Banane')).toBeInTheDocument();
@@ -113,7 +113,7 @@ describe('Default meal naming rules', () => {
     await user.click(screen.getByRole('button', { name: /mahlzeit hinzufügen|add a meal/i }));
     await addManualPortion(user, 'Vollkornbrot', '210');
     await addManualPortion(user, 'Käse', '120');
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     const mealListTwoMeals = await screen.findByTestId('meal-list');
     expect(within(mealListTwoMeals).getByText('Banane')).toBeInTheDocument();
@@ -129,13 +129,13 @@ describe('Default meal naming rules', () => {
     await user.click(screen.getByRole('button', { name: /mahlzeit hinzufügen|add a meal/i }));
     await user.click(screen.getByRole('button', { name: 'Frühstück' }));
     await addManualPortion(user, 'Haferflocken', '350');
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     // 2. Custom typed name ("Post-Workout") with 1 food item -> stays "Post-Workout"
     await user.click(screen.getByRole('button', { name: /mahlzeit hinzufügen|add a meal/i }));
     await user.type(screen.getByLabelText(/name der mahlzeit|meal name/i), 'Post-Workout');
     await addManualPortion(user, 'Whey Shake', '130');
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
 
     const mealList = await screen.findByTestId('meal-list');
     expect(within(mealList).getByText('Frühstück')).toBeInTheDocument();

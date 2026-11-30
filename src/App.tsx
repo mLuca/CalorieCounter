@@ -5,6 +5,7 @@ import { AddMealPage } from './pages/AddMealPage';
 import { AuthPage } from './pages/AuthPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { DailyTrackingPage } from './pages/DailyTrackingPage';
+import { FavoritesPage } from './pages/FavoritesPage';
 import { FoodPortionPage } from './pages/FoodPortionPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { toDateKey } from './utils/dates';
@@ -74,6 +75,30 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <FoodPortionPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/favorites"
+        element={
+          <RequireAuth>
+            <FavoritesPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/favorites/:favoriteId"
+        element={
+          <RequireAuth>
+            <AddMealPage mode="favorite" />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/favorites/:favoriteId/portion/:portionId"
+        element={
+          <RequireAuth>
+            <FoodPortionPage mode="favorite" />
           </RequireAuth>
         }
       />

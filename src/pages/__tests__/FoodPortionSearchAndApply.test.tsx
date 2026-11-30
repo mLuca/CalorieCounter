@@ -159,9 +159,9 @@ describe('FoodPortionPage database search overlay, explicit Apply save, and name
       'false',
     );
 
-    // Back to add-meal, then Done/Back to daily-tracking -> NO meal created!
+    // Back to add-meal, then Back to daily-tracking -> NO meal created!
     await user.click(screen.getByRole('button', { name: /zurück|back/i }));
-    await user.click(screen.getByRole('button', { name: /fertig|done/i }));
+    await user.click(screen.getByRole('button', { name: /zurück|back/i }));
     await waitFor(() => {
       expect(screen.getByTestId('daily-calories-consumed')).toHaveTextContent('0');
     });

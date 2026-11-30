@@ -65,6 +65,23 @@ export interface Meal {
   name: string;
   /** True when the name was auto-derived (single food name or "Mahlzeit <N>") rather than typed/selected by the user */
   isAutoNamed?: boolean;
+  /**
+   * True when this meal was imported from a favourite meal and has not been modified yet
+   * (used to render an outlined star before the meal name on `daily-tracking-page`).
+   */
+  isUnmodifiedFavorite?: boolean;
+  portions: FoodPortion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Reusable meal template saved with a name and a snapshot of its food items & portions.
+ * Logging a favourite creates an independent copy on the target day.
+ */
+export interface FavoriteMeal {
+  id: string;
+  name: string;
   portions: FoodPortion[];
   createdAt: string;
   updatedAt: string;
@@ -106,6 +123,8 @@ export interface UserProfileData {
   logs: Record<string, DailyLog>;
   /** Local encrypted cache of previously used foods for substring autocomplete */
   foodCache?: CachedFoodItem[];
+  /** Reusable favourite meals saved by the user */
+  favoriteMeals?: FavoriteMeal[];
   createdAt: string;
   updatedAt: string;
 }

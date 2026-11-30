@@ -69,10 +69,12 @@ describe('CalorieCounter end-to-end feature flows', () => {
 
     await createFirstUser(user, 'Lena', 'supersecret');
 
-    // Lands on today's daily-tracking-page with weekday & date and disabled next-day arrow
+    // Lands on today's daily-tracking-page with weekday & date, horizontal divider, disabled next-day arrow, and no top-bar switch-user button
     expect(screen.getByText('Freitag, 27.11.2026')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Nächster Tag' })).toBeDisabled();
     expect(screen.getByTestId('daily-calories-consumed')).toHaveTextContent('0');
+    expect(screen.getByTestId('daily-meals-divider')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Benutzer wechseln' })).not.toBeInTheDocument();
 
     // Verify encrypted storage has no plaintext username or password
     const raw = JSON.stringify(await storage.listProfiles());
@@ -144,11 +146,16 @@ describe('CalorieCounter end-to-end feature flows', () => {
     });
     expect(screen.getByTestId('meal-total-calories')).toHaveTextContent('600 kcal');
 
-    // 4. Delete 'Honig' from food-portion-page via trashbin -> asks before deletion
-    await user.click(screen.getByText('Honig'));
-    await user.click(screen.getByRole('button', { name: 'Lebensmittel löschen' }));
+    // 4. Delete 'Honig' directly from add-meal-page via trashbin -> cancel preserves it, confirm removes it
+    expect(screen.queryByRole('button', { name: /^fertig$|^done$/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Lebensmittel Honig löschen' }));
+    const cancelPortionDialog = screen.getByRole('dialog');
+    expect(within(cancelPortionDialog).getByText('Lebensmittel löschen?')).toBeInTheDocument();
+    await user.click(within(cancelPortionDialog).getByRole('button', { name: 'Abbrechen' }));
+    expect(screen.getByText('Honig')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Lebensmittel Honig löschen' }));
     const portionDialog = screen.getByRole('dialog');
-    expect(within(portionDialog).getByText('Lebensmittel löschen?')).toBeInTheDocument();
     await user.click(within(portionDialog).getByRole('button', { name: 'Löschen' }));
 
     await waitFor(() => {
@@ -156,8 +163,8 @@ describe('CalorieCounter end-to-end feature flows', () => {
     });
     expect(screen.getByTestId('meal-total-calories')).toHaveTextContent('540 kcal');
 
-    // 5. Return to daily tracking page -> meal appears with calories & macros
-    await user.click(screen.getByRole('button', { name: 'Fertig' }));
+    // 5. Return to daily tracking page via Back (auto-saves without a Done button) -> meal appears with calories & macros
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
     await waitFor(() => {
       expect(screen.getByTestId('daily-calories-consumed')).toHaveTextContent('540');
     });
@@ -170,10 +177,12 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.click(screen.getByText('Frühstück'));
     expect(screen.getByLabelText('Name der Mahlzeit')).toHaveValue('Frühstück');
     expect(screen.getByText('Bio Haferflocken')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Fertig' }));
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
 
     // 7. Trashbin on meal asks before deletion -> canceling preserves meal, confirming deletes it
-    await user.click(screen.getByRole('button', { name: 'Mahlzeit Frühstück löschen' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Mahlzeit Frühstück löschen' }),
+    );
     const cancelDialog = screen.getByRole('dialog');
     await user.click(within(cancelDialog).getByRole('button', { name: 'Abbrechen' }));
     expect(screen.getByText('Frühstück')).toBeInTheDocument();
@@ -227,7 +236,7 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.clear(cals1);
     await user.type(cals1, '500');
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await user.click(await screen.findByRole('button', { name: 'Done' }));
+    await user.click(await screen.findByRole('button', { name: 'Back' }));
 
     // Navigate to previous day (Nov 26) and log 1400 kcal (over limit -> red)
     await user.click(await screen.findByRole('button', { name: 'Previous day' }));
@@ -241,7 +250,7 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.clear(cals2);
     await user.type(cals2, '1400');
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await user.click(await screen.findByRole('button', { name: 'Done' }));
+    await user.click(await screen.findByRole('button', { name: 'Back' }));
 
     // Open calendar page
     await user.click(await screen.findByRole('button', { name: 'Open calendar' }));
@@ -277,10 +286,11 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await createFirstUser(user, 'Alice', 'alice123');
     await user.click(screen.getByRole('button', { name: 'Mahlzeit hinzufügen' }));
     await user.type(screen.getByLabelText('Name der Mahlzeit'), 'Alice Müsli');
-    await user.click(screen.getByRole('button', { name: 'Fertig' }));
-    expect(screen.getByText('Alice Müsli')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    expect(await screen.findByText('Alice Müsli')).toBeInTheDocument();
 
-    // Switch user -> create User 2 (Bob)
+    // Switch user via Settings -> create User 2 (Bob)
+    await user.click(screen.getByRole('button', { name: 'Einstellungen öffnen' }));
     await user.click(screen.getByRole('button', { name: 'Benutzer wechseln' }));
     await user.click(screen.getByRole('button', { name: 'Neues Profil' }));
     await user.type(screen.getByLabelText('Benutzername'), 'Bob');
@@ -293,7 +303,8 @@ describe('CalorieCounter end-to-end feature flows', () => {
     });
     expect(screen.queryByText('Alice Müsli')).not.toBeInTheDocument();
 
-    // Switch back to Alice -> wrong password fails, right password restores Alice's meal
+    // Switch back to Alice via Settings -> wrong password fails, right password restores Alice's meal
+    await user.click(screen.getByRole('button', { name: 'Einstellungen öffnen' }));
     await user.click(screen.getByRole('button', { name: 'Benutzer wechseln' }));
     await user.type(screen.getByLabelText('Benutzername'), 'Alice');
     await user.type(screen.getByLabelText('Passwort'), 'wrongpw');

@@ -11,6 +11,7 @@ import i18n from '../i18n';
 import {
   DEFAULT_PREFERENCES,
   type CachedFoodItem,
+  type FavoriteMeal,
   type FoodPortion,
   type Language,
   type Meal,
@@ -18,6 +19,13 @@ import {
   type UserPreferences,
   type UserProfileData,
 } from '../types/models';
+import {
+  arePortionListsEquivalent,
+  arePortionsEquivalent,
+  cloneFavoriteToMeal,
+  clonePortions,
+} from '../services/favoriteMeals';
+import { generateId } from '../services/crypto';
 import {
   getEffectiveFoodCache,
   upsertFoodCacheFromPortion,
@@ -91,6 +99,24 @@ export interface AppContextValue {
     fallbackMealName?: string,
   ) => Promise<void>;
   deletePortion: (dateKey: string, mealId: string, portionId: string) => Promise<void>;
+  favoriteMeals: FavoriteMeal[];
+  saveFavoriteMeal: (
+    name: string,
+    portions: FoodPortion[],
+    overwriteId?: string,
+  ) => Promise<FavoriteMeal | null>;
+  upsertFavoriteMeal: (
+    favorite: FavoriteMeal,
+    overwriteExistingId?: string,
+  ) => Promise<void>;
+  deleteFavoriteMeal: (favoriteId: string) => Promise<void>;
+  upsertFavoritePortion: (
+    favoriteId: string,
+    portion: FoodPortion,
+    fallbackFavoriteName?: string,
+  ) => Promise<void>;
+  deleteFavoritePortion: (favoriteId: string, portionId: string) => Promise<void>;
+  addFavoriteMealToDay: (dateKey: string, favoriteId: string) => Promise<Meal | null>;
   getDraftMealName: (mealId: string) => string | undefined;
   setDraftMealName: (mealId: string, name: string) => void;
   clearDraftMealName: (mealId: string) => void;
@@ -538,18 +564,32 @@ export function AppProvider({
         const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
         const existingIndex = existingLog.meals.findIndex((m) => m.id === meal.id);
 
+        // Preserve `isUnmodifiedFavorite` only when neither name nor portions changed
+        let resolvedMeal = meal;
+        if (existingIndex >= 0) {
+          const prevMeal = existingLog.meals[existingIndex];
+          if (prevMeal.isUnmodifiedFavorite) {
+            const nameChanged = meal.name.trim() !== prevMeal.name.trim();
+            const portionsChanged = !arePortionListsEquivalent(prevMeal.portions, meal.portions);
+            resolvedMeal = {
+              ...meal,
+              isUnmodifiedFavorite: !nameChanged && !portionsChanged,
+            };
+          }
+        }
+
         // Update in place if editing an existing meal; append to the end when adding a new meal
         const nextMeals =
           existingIndex >= 0
-            ? existingLog.meals.map((m, idx) => (idx === existingIndex ? meal : m))
-            : [...existingLog.meals, meal];
+            ? existingLog.meals.map((m, idx) => (idx === existingIndex ? resolvedMeal : m))
+            : [...existingLog.meals, resolvedMeal];
 
         let nextFoodCache = getEffectiveFoodCache(profile);
-        for (const p of meal.portions) {
+        for (const p of resolvedMeal.portions) {
           nextFoodCache = upsertFoodCacheFromPortion(
             nextFoodCache,
             p,
-            meal.updatedAt || meal.createdAt,
+            resolvedMeal.updatedAt || resolvedMeal.createdAt,
           );
         }
 
@@ -647,10 +687,18 @@ export function AppProvider({
             }
           }
 
+          const portionChanged =
+            portionIndex < 0 || !arePortionsEquivalent(targetMeal.portions[portionIndex], portion);
+          const nextIsUnmodifiedFavorite =
+            targetMeal.isUnmodifiedFavorite && !portionChanged && nextName.trim() === targetMeal.name.trim();
+
           const updatedMeal: Meal = {
             ...targetMeal,
             name: nextName,
             ...(nextIsAutoNamed !== undefined ? { isAutoNamed: nextIsAutoNamed } : {}),
+            ...(targetMeal.isUnmodifiedFavorite !== undefined
+              ? { isUnmodifiedFavorite: Boolean(nextIsUnmodifiedFavorite) }
+              : {}),
             portions: nextPortions,
             updatedAt: now,
           };
@@ -707,11 +755,13 @@ export function AppProvider({
         const nextMeals = existingLog.meals.map((meal, mealIdx) => {
           if (meal.id !== mealId) return meal;
           const nextPortions = meal.portions.filter((p) => p.id !== portionId);
+          const removed = nextPortions.length !== meal.portions.length;
           return {
             ...meal,
             ...(meal.isAutoNamed
               ? { name: resolveAutoMealName(nextPortions, mealIdx + 1) }
               : {}),
+            ...(removed && meal.isUnmodifiedFavorite ? { isUnmodifiedFavorite: false } : {}),
             portions: nextPortions,
             updatedAt: now,
           };
@@ -730,6 +780,247 @@ export function AppProvider({
       });
     },
     [mutateProfile, resolveAutoMealName],
+  );
+
+  const favoriteMeals = useMemo(
+    () => session?.profile.favoriteMeals ?? [],
+    [session?.profile.favoriteMeals],
+  );
+
+  /**
+   * Saves a meal snapshot (name + cloned portions) as a favourite meal.
+   * When `overwriteId` is supplied, updates that existing favourite in place.
+   */
+  const saveFavoriteMeal = useCallback(
+    async (
+      name: string,
+      portions: FoodPortion[],
+      overwriteId?: string,
+    ): Promise<FavoriteMeal | null> => {
+      const trimmedName = name.trim();
+      if (!trimmedName) return null;
+
+      let savedFavorite: FavoriteMeal | null = null;
+      await mutateProfile((profile) => {
+        const existingFavorites = profile.favoriteMeals ?? [];
+        const now = new Date().toISOString();
+        const clonedPortions = clonePortions(portions);
+
+        let nextFavorites: FavoriteMeal[];
+        const overwriteIndex = overwriteId
+          ? existingFavorites.findIndex((f) => f.id === overwriteId)
+          : -1;
+
+        if (overwriteIndex >= 0) {
+          const target = existingFavorites[overwriteIndex];
+          savedFavorite = {
+            ...target,
+            name: trimmedName,
+            portions: clonedPortions,
+            updatedAt: now,
+          };
+          nextFavorites = existingFavorites.map((f, idx) =>
+            idx === overwriteIndex ? savedFavorite! : f,
+          );
+        } else {
+          savedFavorite = {
+            id: generateId(),
+            name: trimmedName,
+            portions: clonedPortions,
+            createdAt: now,
+            updatedAt: now,
+          };
+          nextFavorites = [...existingFavorites, savedFavorite];
+        }
+
+        let nextFoodCache = getEffectiveFoodCache(profile);
+        for (const p of clonedPortions) {
+          nextFoodCache = upsertFoodCacheFromPortion(nextFoodCache, p, now);
+        }
+
+        return {
+          ...profile,
+          foodCache: nextFoodCache,
+          favoriteMeals: nextFavorites,
+        };
+      });
+
+      return savedFavorite;
+    },
+    [mutateProfile],
+  );
+
+  /**
+   * Creates or updates a favourite meal from the dedicated Favourite Editor.
+   * If `overwriteExistingId` is provided (when renaming onto another favourite and
+   * confirming overwrite), replaces that conflicting entry and removes any duplicate ID.
+   */
+  const upsertFavoriteMeal = useCallback(
+    async (favorite: FavoriteMeal, overwriteExistingId?: string) => {
+      await mutateProfile((profile) => {
+        const existingFavorites = profile.favoriteMeals ?? [];
+        const now = new Date().toISOString();
+        const trimmedName = favorite.name.trim();
+
+        let nextFavorites: FavoriteMeal[];
+        if (overwriteExistingId && overwriteExistingId !== favorite.id) {
+          // Overwrite the conflicting favourite with the edited content and drop the old source ID
+          nextFavorites = existingFavorites
+            .filter((f) => f.id !== favorite.id)
+            .map((f) =>
+              f.id === overwriteExistingId
+                ? {
+                    ...f,
+                    name: trimmedName,
+                    portions: clonePortions(favorite.portions),
+                    updatedAt: now,
+                  }
+                : f,
+            );
+        } else {
+          const existingIndex = existingFavorites.findIndex((f) => f.id === favorite.id);
+          const normalizedFavorite: FavoriteMeal = {
+            ...favorite,
+            name: trimmedName,
+            updatedAt: now,
+          };
+          nextFavorites =
+            existingIndex >= 0
+              ? existingFavorites.map((f, idx) => (idx === existingIndex ? normalizedFavorite : f))
+              : [...existingFavorites, normalizedFavorite];
+        }
+
+        let nextFoodCache = getEffectiveFoodCache(profile);
+        for (const p of favorite.portions) {
+          nextFoodCache = upsertFoodCacheFromPortion(nextFoodCache, p, now);
+        }
+
+        return {
+          ...profile,
+          foodCache: nextFoodCache,
+          favoriteMeals: nextFavorites,
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const deleteFavoriteMeal = useCallback(
+    async (favoriteId: string) => {
+      await mutateProfile((profile) => {
+        const existingFavorites = profile.favoriteMeals ?? [];
+        const nextFavorites = existingFavorites.filter((f) => f.id !== favoriteId);
+        return {
+          ...profile,
+          favoriteMeals: nextFavorites,
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const upsertFavoritePortion = useCallback(
+    async (favoriteId: string, portion: FoodPortion, fallbackFavoriteName?: string) => {
+      await mutateProfile((profile) => {
+        const existingFavorites = profile.favoriteMeals ?? [];
+        const favIndex = existingFavorites.findIndex((f) => f.id === favoriteId);
+        const now = new Date().toISOString();
+
+        let nextFavorites: FavoriteMeal[];
+        if (favIndex >= 0) {
+          const targetFav = existingFavorites[favIndex];
+          const portionIndex = targetFav.portions.findIndex((p) => p.id === portion.id);
+          const nextPortions =
+            portionIndex >= 0
+              ? targetFav.portions.map((p, idx) => (idx === portionIndex ? portion : p))
+              : [...targetFav.portions, portion];
+          const updatedFav: FavoriteMeal = {
+            ...targetFav,
+            portions: nextPortions,
+            updatedAt: now,
+          };
+          nextFavorites = existingFavorites.map((f, idx) => (idx === favIndex ? updatedFav : f));
+        } else {
+          const draftName =
+            draftMealNamesRef.current.get(favoriteId)?.trim() || fallbackFavoriteName?.trim() || '';
+          const newFav: FavoriteMeal = {
+            id: favoriteId,
+            name: draftName,
+            portions: [portion],
+            createdAt: now,
+            updatedAt: now,
+          };
+          nextFavorites = [...existingFavorites, newFav];
+        }
+
+        const nextFoodCache = upsertFoodCacheFromPortion(
+          getEffectiveFoodCache(profile),
+          portion,
+          now,
+        );
+
+        return {
+          ...profile,
+          foodCache: nextFoodCache,
+          favoriteMeals: nextFavorites,
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  const deleteFavoritePortion = useCallback(
+    async (favoriteId: string, portionId: string) => {
+      await mutateProfile((profile) => {
+        const existingFavorites = profile.favoriteMeals ?? [];
+        const now = new Date().toISOString();
+        const nextFavorites = existingFavorites.map((fav) => {
+          if (fav.id !== favoriteId) return fav;
+          return {
+            ...fav,
+            portions: fav.portions.filter((p) => p.id !== portionId),
+            updatedAt: now,
+          };
+        });
+        return {
+          ...profile,
+          favoriteMeals: nextFavorites,
+        };
+      });
+    },
+    [mutateProfile],
+  );
+
+  /**
+   * Imports an independent deep copy of a favourite meal into the specified day.
+   * Marks the logged meal with `isUnmodifiedFavorite: true` so the UI displays an
+   * outlined star until the user edits it.
+   */
+  const addFavoriteMealToDay = useCallback(
+    async (dateKey: string, favoriteId: string): Promise<Meal | null> => {
+      let createdMeal: Meal | null = null;
+      await mutateProfile((profile) => {
+        const favorite = (profile.favoriteMeals ?? []).find((f) => f.id === favoriteId);
+        if (!favorite) return profile;
+
+        const now = new Date().toISOString();
+        createdMeal = cloneFavoriteToMeal(favorite, now);
+        const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
+
+        return {
+          ...profile,
+          logs: {
+            ...profile.logs,
+            [dateKey]: {
+              date: dateKey,
+              meals: [...existingLog.meals, createdMeal],
+            },
+          },
+        };
+      });
+      return createdMeal;
+    },
+    [mutateProfile],
   );
 
   const getDraftMealName = useCallback(
@@ -890,6 +1181,13 @@ export function AppProvider({
       deleteMeal,
       upsertPortion,
       deletePortion,
+      favoriteMeals,
+      saveFavoriteMeal,
+      upsertFavoriteMeal,
+      deleteFavoriteMeal,
+      upsertFavoritePortion,
+      deleteFavoritePortion,
+      addFavoriteMealToDay,
       getDraftMealName,
       setDraftMealName,
       clearDraftMealName,
@@ -926,6 +1224,13 @@ export function AppProvider({
       deleteMeal,
       upsertPortion,
       deletePortion,
+      favoriteMeals,
+      saveFavoriteMeal,
+      upsertFavoriteMeal,
+      deleteFavoriteMeal,
+      upsertFavoritePortion,
+      deleteFavoritePortion,
+      addFavoriteMealToDay,
       getDraftMealName,
       setDraftMealName,
       clearDraftMealName,

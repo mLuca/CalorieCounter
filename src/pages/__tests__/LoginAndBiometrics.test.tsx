@@ -81,7 +81,8 @@ describe('Login, Remember Me (Web), and Biometrics (Android) flows', () => {
       expect(screen.getByTestId('daily-calories-consumed')).toBeInTheDocument();
     });
 
-    // 2. Register second user (Lukas) via Switch User
+    // 2. Register second user (Lukas) via Settings -> Switch User
+    await user.click(screen.getByRole('button', { name: /einstellungen|preferences/i }));
     await user.click(screen.getByRole('button', { name: /benutzer wechseln|switch user/i }));
     await user.click(screen.getByRole('button', { name: /neues profil|new profile/i }));
     await user.type(screen.getByLabelText(/benutzername|username/i), 'Lukas');
@@ -95,7 +96,8 @@ describe('Login, Remember Me (Web), and Biometrics (Android) flows', () => {
       expect(screen.getByText('Lukas')).toBeInTheDocument();
     });
 
-    // 3. Switch back to Anna so Anna is the last signed-in user
+    // 3. Switch back to Anna via Settings so Anna is the last signed-in user
+    await user.click(screen.getByRole('button', { name: /einstellungen|preferences/i }));
     await user.click(screen.getByRole('button', { name: /benutzer wechseln|switch user/i }));
     await user.type(screen.getByLabelText(/benutzername|username/i), 'Anna');
     await user.type(screen.getByLabelText(/^passwort$|^password$/i), 'anna1234');
