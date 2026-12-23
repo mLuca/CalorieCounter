@@ -26,7 +26,7 @@ import {
   cloneFavoriteToMeal,
   clonePortions,
 } from '../services/favoriteMeals';
-import { InvalidCredentialsError, generateId } from '../services/crypto';
+import { InvalidCredentialsError, generateId, normalizeUsername } from '../services/crypto';
 import { upsertFoodCacheFromPortion } from '../services/foodCache';
 import { resolveAutoMealName } from '../services/mealNaming';
 import {
@@ -148,6 +148,8 @@ export interface AppContextValue {
     currentPassword: string,
     newPassword: string,
   ) => Promise<{ biometricsRemoved: boolean }>;
+  /** Deletes the active profile for good and signs out. If this fails, nothing changes. */
+  deleteProfile: (password: string) => Promise<void>;
   // The edit functions below apply the change at once. Their promise resolves to whether it
   // was also stored; a failed save is kept and retried through `SaveErrorBanner`.
   updatePreferences: (partial: Partial<UserPreferences>) => Promise<boolean>;
@@ -744,6 +746,49 @@ export function AppProvider({
       isAndroidApp,
       updateRememberedKey,
       biometricService,
+    ],
+  );
+
+  const deleteProfile = useCallback(
+    (password: string) =>
+      runAccountTask(async (active) => {
+        await profileService.verifyPassword(active, password);
+        const { id, username } = active.profile;
+        await profileService.deleteProfile(id);
+
+        // From here on the profile is gone, so cleaning up must not report a failure.
+        // Everything below belongs to all users of the device and is only cleared for this one.
+        if (isAndroidApp) {
+          await biometricService.unenroll(id);
+        } else if ((await rememberedStorage.load())?.profileId === id) {
+          await rememberedStorage.clear();
+        }
+        const lastUsername = devicePrefs.getLastUsername();
+        if (lastUsername && normalizeUsername(lastUsername) === normalizeUsername(username)) {
+          devicePrefs.clearLastUsername();
+          setLastUsername(null);
+        }
+        try {
+          await refreshProfileCount();
+        } catch {
+          setProfileCount((count) => Math.max(0, count - 1));
+        }
+
+        setPendingBiometricSetup(false);
+        setBiometricEnabledForCurrentUser(false);
+        setShouldAutoPromptBiometric(false);
+        // Also drops edits made meanwhile, which could not be stored anymore
+        replaceSession(null);
+      }),
+    [
+      runAccountTask,
+      profileService,
+      isAndroidApp,
+      biometricService,
+      rememberedStorage,
+      devicePrefs,
+      refreshProfileCount,
+      replaceSession,
     ],
   );
 
@@ -1461,6 +1506,7 @@ export function AppProvider({
       unlockBackup,
       restoreBackup,
       changePassword,
+      deleteProfile,
       updatePreferences,
       upsertMeal,
       deleteMeal,
@@ -1511,6 +1557,7 @@ export function AppProvider({
       unlockBackup,
       restoreBackup,
       changePassword,
+      deleteProfile,
       updatePreferences,
       upsertMeal,
       deleteMeal,

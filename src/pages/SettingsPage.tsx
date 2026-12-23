@@ -9,6 +9,7 @@ import {
   Monitor,
   Moon,
   Sun,
+  Trash2,
   Users,
   Volume2,
   VolumeX,
@@ -400,6 +401,20 @@ export function SettingsPage() {
             </div>
           )}
         </section>
+
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => {
+              playSound('click');
+              navigate('/settings/delete');
+            }}
+            className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-950/50"
+          >
+            <Trash2 className="h-4 w-4" />
+            {t('deleteProfile.title')}
+          </button>
+        </div>
 
         {/* Attribution required by the database licence */}
         <p

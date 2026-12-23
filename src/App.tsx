@@ -7,6 +7,7 @@ import { AuthPage } from './pages/AuthPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { DailyTrackingPage } from './pages/DailyTrackingPage';
+import { DeleteProfilePage } from './pages/DeleteProfilePage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { FoodPortionPage } from './pages/FoodPortionPage';
 import { RestoreBackupPage } from './pages/RestoreBackupPage';
@@ -128,6 +129,14 @@ export function AppRoutes() {
           element={
             <RequireAuth>
               <ChangePasswordPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/settings/delete"
+          element={
+            <RequireAuth>
+              <DeleteProfilePage />
             </RequireAuth>
           }
         />

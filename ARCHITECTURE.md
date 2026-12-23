@@ -35,14 +35,26 @@ export interface StorageAdapter {
   listProfiles(): Promise<EncryptedProfileRecord[]>;
   getProfile(id: string): Promise<EncryptedProfileRecord | null>;
   saveProfile(record: EncryptedProfileRecord): Promise<void>;
+  updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void>;
   deleteProfile(id: string): Promise<void>;
   countProfiles(): Promise<number>;
 }
 ```
 
+- **Guarded Updates (`updateProfile`)**: Every save of an open session only succeeds if the stored profile still exists with the session's `keySalt`; otherwise it throws `StaleSessionError`. The check and the write share one transaction (encryption happens before it, because IndexedDB transactions end as soon as they are idle). Every password change or restore creates a new `keySalt`, so a session opened earlier, for example in a second tab, can neither undo them nor bring back a deleted profile. Two tabs with the *same* key still overwrite each other's edits; the last save wins.
 - **Current Default**: `IndexedDbStorageAdapter` backed by `idb` (browser & Android WebView IndexedDB), avoiding `localStorage`'s 5 MB quota and supporting large multi-year histories.
 - **Test Adapter**: `MemoryStorageAdapter` for fast, deterministic unit and UI tests.
 - **Future Remote Database Migration**: Because every method is asynchronous and exclusively reads/writes opaque `EncryptedProfileRecord` envelopes (with `id` and `updatedAt`), switching to a web database (REST API, PostgreSQL/Supabase, Firebase, etc.) only requires implementing `StorageAdapter` and returning it from `createDefaultStorageAdapter()`—automatically providing end-to-end encrypted cloud storage with zero UI changes.
+
+### Backup, Password Change & Deletion
+
+- **Backup Format (`src/services/backup.ts`)**: A JSON envelope (`format`, `version`, `appVersion`, `createdAt`, key derivation parameters, IV, ciphertext) around the profile, encrypted with the profile's own key. No separate password is needed, and username, username hash and profile ID are only inside the ciphertext. After a password change, older backups still need the old password. A backup is created from memory, so it works even while saving fails, and it is opened again before it is handed out.
+- **Checks before Restoring (`src/services/profileSchema.ts`)**: File size (before reading), format version, limits for the key derivation cost (a manipulated file could otherwise block the app), and the complete structure with `zod`. Fields added after version 1.0.0 are optional and unknown fields are kept. **When `UserProfileData` changes, the schema has to change with it**: new fields must be optional, and an incompatible change needs a new `schemaVersion`.
+- **Conflicts**: A profile that is not on the device is added with its ID. The same profile can be replaced after confirmation, but only if it is the active one or the backup's password opens it too. If the name belongs to a different profile, or the user wants to keep both, the backup becomes a copy with a new name and ID. Restored profiles always get fresh salts and the current key derivation cost.
+- **Password Change**: The newest profile is encrypted with a new salt and key and replaces the old record in a single write. Only then is the remembered key updated (web) or the biometric enrollment removed and offered again (Android), so a failure leaves every old sign-in method intact.
+- **Deletion**: Requires the password. The record is deleted first, then the remembered key, biometric enrollment and last username, each only if it belongs to this profile.
+- **Remembered Keys and Enrollments** are removed when they no longer fit the profile (`InvalidCredentialsError`), never because of a temporary storage error.
+- **Saving Files (`src/services/backupFileService.ts`, `BackupFilePlugin.java`)**: Browsers download the file. The Android WebView ignores downloads, so a small plugin opens the system's "Save as" dialog (`ACTION_CREATE_DOCUMENT`), which needs no permission and, unlike `@capacitor/share`, reports whether the file was written. The contents are sent in a second call, because Capacitor adds the arguments of a call that opens another screen to the saved app state, which is limited to about 1 MB. Restoring uses a normal file input, without a type filter on Android because storage providers often do not know the type.
 
 ## 3. Open Data Food Finder (`src/services/foodFinder.ts`)
 
@@ -73,6 +85,7 @@ export interface StorageAdapter {
 |---|---|---|
 | `/auth` | `AuthPage` | Welcome onboarding (when 0 profiles exist) or sign-in |
 | `/switch-user` | `AuthPage` (`switchMode`) | Password-protected switching to another profile or creating a new one |
+| `/restore` | `RestoreBackupPage` | Restore a backup, with or without being signed in |
 | `/day/:dateKey` | `DailyTrackingPage` | Daily calorie & macro breakdown, day navigation (clamped to today), meal list, multi-add favourite picker |
 | `/day/:dateKey/meal/:mealId` | `AddMealPage` | Create or edit meal (commits on Back), scan barcode, add/delete food portions with confirmation, save meal as favourite |
 | `/day/:dateKey/meal/:mealId/portion/:portionId` | `FoodPortionPage` | Configure food name, search Open Food Facts by name/brand, select unit/amount/nutrients; saves explicitly via Apply button; delete with confirmation |
@@ -80,10 +93,14 @@ export interface StorageAdapter {
 | `/favorites/:favoriteId` | `AddMealPage` (`mode="favorite"`) | Create or edit a favourite meal template reusing the full meal & barcode-scanning editor |
 | `/favorites/:favoriteId/portion/:portionId` | `FoodPortionPage` (`mode="favorite"`) | Configure food portions inside a favourite meal template |
 | `/calendar` | `CalendarPage` | Monthly visual overview (green/red/unmarked), year dropdown, no future navigation |
-| `/settings` | `SettingsPage` | Calorie limit (saved on blur, Enter or leaving, never per keystroke), DE/EN language, Light/Dark/System theme, sound effects toggle |
+| `/settings` | `SettingsPage` | Calorie limit (saved on blur, Enter or leaving, never per keystroke), DE/EN language, Light/Dark/System theme, sound effects toggle, saving a backup |
+| `/settings/password` | `ChangePasswordPage` | Change the password of the active profile |
+| `/settings/delete` | `DeleteProfilePage` | Delete the active profile after confirming with the password |
 
 - **Sequential Encrypted Writes (`src/services/saveQueue.ts`)**: `AppContext` applies edits to the in-memory profile immediately and hands a complete session snapshot to `SaveQueue`, which runs one write at a time. Each snapshot carries its own key and record metadata, so a write never depends on who is signed in when it runs, and storing the newest snapshot covers all earlier edits. Editor pages navigate right after an edit instead of waiting for the write, so a slow save can never pull back a user who has moved on.
 - **Failed Saves**: `SaveQueue` never rejects; it keeps the unsaved snapshot and reports the failure. The change stays on screen, `SaveErrorBanner` offers a retry, success sounds are replaced by the error sound, and the banner disappears as soon as any later save succeeds.
+- **Account Changes**: Restore, password change and deletion run as `SaveQueue.runExclusive()` tasks, between two saves, including the update of remembered keys and enrollments. Edits made meanwhile wait and are moved to the new key (`adoptKey()`), so none is lost or written with an outdated key. Signing out waits for the task as well.
+- **Outdated Sessions**: `StaleSessionError` drops the edit and shows `StaleSessionDialog`, because a retry can never succeed. The remembered key is kept, as it is shared by all tabs and may already be the new one.
 - **Leaving a Profile (Sign Out, Switch User, biometric unlock)**: Pending writes are always flushed first, *before* a stored profile is read, so signing in again as the same user cannot load outdated data. If saving still fails, `UnsavedChangesDialog` lets the user retry, stay, or explicitly discard the changes, so broken storage never traps anyone.
 - **Current Day (`src/hooks/useToday.ts`)**: "Today" is re-checked by a midnight timer and whenever the page becomes visible, gets focus, or the Android app resumes, because timers are suspended in the background. The day being viewed never changes on its own.
 - **Overlays (`src/hooks/useOverlay.ts`)**: Full-screen overlays share one hook that blocks scrolling behind them and closes them with Escape. Callbacks that effects use are kept in a ref by `useLatestRef`, which is updated after rendering, so a new callback never restarts the effect.
@@ -118,6 +135,7 @@ export interface StorageAdapter {
   - Sound service toggle gating
   - End-to-end UI feature tests covering onboarding, barcode scan → portion save, meal CRUD with delete confirmations, preferences, calendar navigation, and password-protected user switching.
   - Regression tests for nutrition data: missing and per-serving values, lossless unit switching, linked foods and refreshes (`nutrientForm.test.ts`, `LinkedFoods.test.tsx`)
+  - Backup format, restore conflicts, password change and deletion, including failed saves, simultaneous edits and changes from another tab. `StorageAdapter.test.ts` runs against `MemoryStorageAdapter` and, with `fake-indexeddb`, the real `IndexedDbStorageAdapter`
   - Regression tests for data loss: failed, delayed and queued saves, sign-out and user switching, meal name drafts, food cache protection, date rollover, and scanner shutdown with the real `html5-qrcode` library (`src/test/mountSeeded.tsx` provides a signed-in app with controllable storage)
 - **Static checks**: ESLint (`eslint.config.js`) with the TypeScript and React hooks rules; `exhaustive-deps` is an error. `set-state-in-effect` is off because it only points out an extra render.
 - **Instrumented Android test (`MainActivityTest`)**: Starts the packaged app and checks that the web app appears and the system bars follow its theme. It runs only on an emulator, because Gradle uninstalls the app afterwards.

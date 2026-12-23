@@ -285,6 +285,19 @@ const de = {
     biometricMessage:
       'Sie gehörte zum alten Passwort und wurde deshalb ausgeschaltet. Möchtest du sie wieder einrichten?',
   },
+  deleteProfile: {
+    title: 'Profil löschen',
+    warning:
+      'Das Profil „{{username}}“ wird mit allen Mahlzeiten, Favoriten und Einstellungen endgültig gelöscht.',
+    backupHint: 'Wenn du die Daten vielleicht noch brauchst, speichere vorher eine Sicherung.',
+    passwordLabel: 'Passwort zur Bestätigung',
+    copies: 'Sicherungen, die du gespeichert hast, werden nicht gelöscht.',
+    copiesAndroid:
+      'Sicherungen, die du gespeichert hast, werden nicht gelöscht. Auch in der Google-Sicherung deines Geräts kann noch eine verschlüsselte Kopie liegen.',
+    confirmButton: 'Endgültig löschen',
+    wrongPassword: 'Das Passwort ist falsch.',
+    failed: 'Das Profil konnte nicht gelöscht werden. Es ist noch vollständig vorhanden.',
+  },
   restore: {
     title: 'Sicherung wiederherstellen',
     intro: 'Wähle eine Datei, die du mit „Sicherung speichern“ erstellt hast.',

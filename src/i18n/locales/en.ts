@@ -284,6 +284,19 @@ const en = {
     biometricMessage:
       'It belonged to the old password and was therefore switched off. Do you want to set it up again?',
   },
+  deleteProfile: {
+    title: 'Delete profile',
+    warning:
+      'The profile “{{username}}” will be permanently deleted, with all its meals, favourites and preferences.',
+    backupHint: 'If you might need the data again, save a backup first.',
+    passwordLabel: 'Password to confirm',
+    copies: 'Backups you have saved will not be deleted.',
+    copiesAndroid:
+      'Backups you have saved will not be deleted. The Google backup of your device may also still contain an encrypted copy.',
+    confirmButton: 'Delete permanently',
+    wrongPassword: 'The password is wrong.',
+    failed: 'The profile could not be deleted. It is still complete.',
+  },
   restore: {
     title: 'Restore backup',
     intro: 'Choose a file you created with “Save backup”.',
