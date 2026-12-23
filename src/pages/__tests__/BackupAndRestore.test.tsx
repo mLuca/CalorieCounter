@@ -305,7 +305,53 @@ describe('restoring a backup', () => {
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Profil ersetzen' }),
     );
+    // Skipping the offer to set it up again leaves it switched off
+    await user.click(await screen.findByRole('button', { name: 'Überspringen' }));
     await screen.findByTestId('daily-calories-consumed');
     expect(unenroll).toHaveBeenCalledWith(profileId);
+    expect(await biometricService.hasEnrollment(profileId)).toBe(false);
+  });
+
+  describe('while signed out on Android', () => {
+    async function restoreSignedOut(biometricService: MockBiometricService) {
+      const user = userEvent.setup();
+      const view = await mountSeeded({
+        beforeMount: (seeded, id) => seeded.deleteProfile(id),
+        props: { biometricService },
+      });
+      await screen.findByRole('button', { name: 'Profil erstellen' });
+      await openRestore(user, await foreignBackup('Anna'));
+      return { ...view, user };
+    }
+
+    it('offers biometric login, which then opens the restored profile', async () => {
+      const biometricService = new MockBiometricService();
+      const { user, service } = await restoreSignedOut(biometricService);
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveTextContent('Biometrische Anmeldung aktivieren?');
+      await user.click(within(dialog).getByRole('button', { name: 'Aktivieren' }));
+
+      expect(await screen.findByText('Foreign')).toBeInTheDocument();
+      const id = (await service.findProfileIdByUsername('Anna'))!;
+      const { secret } = await biometricService.unlock(id);
+      await expect(service.authenticateWithRawKey(id, secret!)).resolves.toBeDefined();
+    });
+
+    it('opens the profile even if setting up biometric login is cancelled', async () => {
+      const biometricService = new MockBiometricService();
+      const { user, service } = await restoreSignedOut(biometricService);
+      biometricService.setNextOutcome('cancel');
+      await user.click(await screen.findByRole('button', { name: 'Aktivieren' }));
+
+      expect(await screen.findByText('Foreign')).toBeInTheDocument();
+      const id = (await service.findProfileIdByUsername('Anna'))!;
+      expect(await biometricService.hasEnrollment(id)).toBe(false);
+    });
+
+    it('does not offer it on a device without biometrics', async () => {
+      await restoreSignedOut(new MockBiometricService({ available: false }));
+      expect(await screen.findByText('Foreign')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });

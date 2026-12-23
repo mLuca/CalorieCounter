@@ -35,14 +35,24 @@ const PRIMARY_BUTTON_CLASS =
 export function RestoreBackupPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { session, today, isAndroidApp, readBackup, unlockBackup, restoreBackup, playSound } =
-    useApp();
+  const {
+    session,
+    today,
+    isAndroidApp,
+    biometricAvailable,
+    enableBiometricsForCurrentUser,
+    readBackup,
+    unlockBackup,
+    restoreBackup,
+    playSound,
+  } = useApp();
 
   const [backup, setBackup] = useState<BackupFile | null>(null);
   const [password, setPassword] = useState('');
   const [opened, setOpened] = useState<OpenedBackup | null>(null);
   const [newUsername, setNewUsername] = useState('');
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const [offerBiometrics, setOfferBiometrics] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,10 +100,26 @@ export function RestoreBackupPage() {
     void run(async () => setBackup(await readBackup(file)));
   };
 
+  const openToday = () => navigate(`/day/${toDateKey(today)}`, { replace: true });
+
   const restore = async (target: OpenedBackup, choice: RestoreChoice) => {
     if (!(await restoreBackup(target, choice))) return;
     playSound('save');
-    navigate(`/day/${toDateKey(today)}`, { replace: true });
+    // A restored profile never has biometric login yet, so offer it as for a new profile
+    if (isAndroidApp && biometricAvailable) setOfferBiometrics(true);
+    else openToday();
+  };
+
+  const handleBiometricDecision = (enable: boolean) => {
+    setOfferBiometrics(false);
+    void run(async () => {
+      // The profile is restored either way, so a failed setup must not keep the user here
+      try {
+        if (enable) await enableBiometricsForCurrentUser();
+      } finally {
+        openToday();
+      }
+    });
   };
 
   const handleUnlock = (event: React.FormEvent) => {
@@ -243,6 +269,17 @@ export function RestoreBackupPage() {
           if (!opened || !replaceable) return;
           void run(() => restore(opened, { mode: 'replace', keySalt: replaceable.keySalt }));
         }}
+      />
+
+      <ConfirmDialog
+        open={offerBiometrics}
+        destructive={false}
+        title={t('auth.biometricSetupTitle')}
+        message={t('auth.biometricSetupMessage')}
+        confirmLabel={t('auth.biometricSetupEnable')}
+        cancelLabel={t('auth.biometricSetupSkip')}
+        onConfirm={() => handleBiometricDecision(true)}
+        onCancel={() => handleBiometricDecision(false)}
       />
     </PageShell>
   );
