@@ -270,6 +270,21 @@ const de = {
       'Der Download wurde gestartet. Prüfe bitte, ob die Datei angekommen ist. Zum Öffnen brauchst du dein aktuelles Passwort.',
     saveFailed: 'Die Sicherung konnte nicht gespeichert werden. Bitte versuche es erneut.',
   },
+  password: {
+    title: 'Passwort ändern',
+    currentLabel: 'Aktuelles Passwort',
+    newLabel: 'Neues Passwort',
+    confirmLabel: 'Neues Passwort bestätigen',
+    changed: 'Dein Passwort wurde geändert.',
+    oldBackups:
+      'Sicherungen, die du früher gespeichert hast, lassen sich weiterhin nur mit dem alten Passwort öffnen. Am besten speicherst du jetzt eine neue.',
+    done: 'Fertig',
+    wrongCurrent: 'Das aktuelle Passwort ist falsch.',
+    failed: 'Das Passwort konnte nicht geändert werden. Dein altes Passwort gilt weiterhin.',
+    biometricTitle: 'Biometrische Anmeldung wieder einrichten?',
+    biometricMessage:
+      'Sie gehörte zum alten Passwort und wurde deshalb ausgeschaltet. Möchtest du sie wieder einrichten?',
+  },
   restore: {
     title: 'Sicherung wiederherstellen',
     intro: 'Wähle eine Datei, die du mit „Sicherung speichern“ erstellt hast.',

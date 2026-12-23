@@ -80,6 +80,7 @@ import {
   type SystemBarsService,
 } from '../services/systemBarsService';
 import {
+  StaleSessionError,
   createDefaultStorageAdapter,
   type StorageAdapter,
 } from '../services/storage/StorageAdapter';
@@ -139,6 +140,14 @@ export interface AppContextValue {
    * because of unsaved changes.
    */
   restoreBackup: (backup: OpenedBackup, choice: RestoreChoice) => Promise<boolean>;
+  /**
+   * Resolves to whether biometric login was switched off, because it held the old key.
+   * If this fails, the old password and all sign-in methods keep working.
+   */
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<{ biometricsRemoved: boolean }>;
   // The edit functions below apply the change at once. Their promise resolves to whether it
   // was also stored; a failed save is kept and retried through `SaveErrorBanner`.
   updatePreferences: (partial: Partial<UserPreferences>) => Promise<boolean>;
@@ -684,6 +693,57 @@ export function AppProvider({
       updateRememberedKey,
       rememberedStorage,
       refreshProfileCount,
+    ],
+  );
+
+  /**
+   * Runs a change of the active account between two saves. Everything belonging to it, like
+   * updating remembered keys, must happen inside, because signing out waits for its end.
+   */
+  const runAccountTask = useCallback(
+    <T,>(task: (active: UnlockedSession) => Promise<T>): Promise<T> =>
+      saveQueue.runExclusive(async () => {
+        const active = sessionRef.current;
+        if (!active) throw new Error('No active profile');
+        try {
+          return await task(active);
+        } catch (error) {
+          if (error instanceof StaleSessionError) setSessionStale(true);
+          throw error;
+        }
+      }),
+    [saveQueue],
+  );
+
+  const changePassword = useCallback(
+    (currentPassword: string, newPassword: string) =>
+      runAccountTask(async (active) => {
+        await profileService.verifyPassword(active, currentPassword);
+        const latest = sessionRef.current ?? active;
+        const changed = await profileService.changePassword(latest, newPassword);
+
+        // Edits made while the key was derived are kept and saved next, with the new key
+        const next = { ...changed, profile: sessionRef.current?.profile ?? changed.profile };
+        saveQueue.adoptKey(changed);
+        sessionRef.current = next;
+        setSession(next);
+
+        if (!isAndroidApp) {
+          await updateRememberedKey(next);
+          return { biometricsRemoved: false };
+        }
+        const enrolled = await biometricService.hasEnrollment(next.profile.id);
+        if (enrolled) await biometricService.unenroll(next.profile.id);
+        setBiometricEnabledForCurrentUser(false);
+        return { biometricsRemoved: enrolled };
+      }),
+    [
+      runAccountTask,
+      profileService,
+      saveQueue,
+      isAndroidApp,
+      updateRememberedKey,
+      biometricService,
     ],
   );
 
@@ -1400,6 +1460,7 @@ export function AppProvider({
       readBackup,
       unlockBackup,
       restoreBackup,
+      changePassword,
       updatePreferences,
       upsertMeal,
       deleteMeal,
@@ -1449,6 +1510,7 @@ export function AppProvider({
       readBackup,
       unlockBackup,
       restoreBackup,
+      changePassword,
       updatePreferences,
       upsertMeal,
       deleteMeal,

@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   Download,
   Fingerprint,
+  KeyRound,
   LogOut,
   Monitor,
   Moon,
@@ -168,6 +169,18 @@ export function SettingsPage() {
             >
               <Users className="h-4 w-4" />
               {t('settings.switchUserButton')}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                navigate('/settings/password');
+              }}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              <KeyRound className="h-4 w-4" />
+              {t('password.title')}
             </button>
 
             <button

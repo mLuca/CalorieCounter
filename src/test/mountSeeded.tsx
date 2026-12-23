@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import '../i18n';
@@ -100,6 +101,8 @@ export interface MountSeededOptions {
   /** Pass `null` to follow the system clock */
   today?: Date | null;
   props?: Partial<AppProviderProps>;
+  /** Rendered next to the pages, e.g. to call app functions at a certain moment */
+  extra?: ReactNode;
 }
 
 /** Mounts the app with a prepared profile that is already signed in. */
@@ -109,6 +112,7 @@ export async function mountSeeded({
   today = TODAY,
   props = {},
   beforeMount,
+  extra,
 }: MountSeededOptions = {}) {
   const storage = new ControllableStorage();
   const service = new ProfileService(storage, FAST_ITERATIONS);
@@ -131,6 +135,7 @@ export async function mountSeeded({
     >
       <MemoryRouter initialEntries={[path]}>
         <AppRoutes />
+        {extra}
       </MemoryRouter>
     </AppProvider>,
   );

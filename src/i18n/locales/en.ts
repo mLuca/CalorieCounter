@@ -269,6 +269,21 @@ const en = {
       'The download has started. Please check that the file has arrived. To open it, you need your current password.',
     saveFailed: 'The backup could not be saved. Please try again.',
   },
+  password: {
+    title: 'Change password',
+    currentLabel: 'Current password',
+    newLabel: 'New password',
+    confirmLabel: 'Confirm new password',
+    changed: 'Your password has been changed.',
+    oldBackups:
+      'Backups you saved earlier can still only be opened with the old password. It is best to save a new one now.',
+    done: 'Done',
+    wrongCurrent: 'The current password is wrong.',
+    failed: 'The password could not be changed. Your old password still works.',
+    biometricTitle: 'Set up biometric login again?',
+    biometricMessage:
+      'It belonged to the old password and was therefore switched off. Do you want to set it up again?',
+  },
   restore: {
     title: 'Restore backup',
     intro: 'Choose a file you created with “Save backup”.',

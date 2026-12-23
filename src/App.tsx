@@ -5,6 +5,7 @@ import { AppProvider, useApp, type AppProviderProps } from './context/AppContext
 import { AddMealPage } from './pages/AddMealPage';
 import { AuthPage } from './pages/AuthPage';
 import { CalendarPage } from './pages/CalendarPage';
+import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { DailyTrackingPage } from './pages/DailyTrackingPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { FoodPortionPage } from './pages/FoodPortionPage';
@@ -119,6 +120,14 @@ export function AppRoutes() {
           element={
             <RequireAuth>
               <SettingsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/settings/password"
+          element={
+            <RequireAuth>
+              <ChangePasswordPage />
             </RequireAuth>
           }
         />
