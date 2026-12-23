@@ -165,6 +165,10 @@ export interface EncryptedProfileRecord {
   updatedAt: string;
 }
 
+/** Limits for `dailyCalorieLimit` */
+export const MIN_CALORIE_LIMIT = 100;
+export const MAX_CALORIE_LIMIT = 20000;
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   dailyCalorieLimit: 2000,
   language: 'de',

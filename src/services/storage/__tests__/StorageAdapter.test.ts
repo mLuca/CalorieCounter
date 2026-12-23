@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { EncryptedProfileRecord } from '../../../types/models';
-import { MemoryStorageAdapter } from '../StorageAdapter';
+import {
+  IndexedDbStorageAdapter,
+  MemoryStorageAdapter,
+  StaleSessionError,
+} from '../StorageAdapter';
 
 function makeRecord(id: string): EncryptedProfileRecord {
   return {
@@ -15,9 +21,16 @@ function makeRecord(id: string): EncryptedProfileRecord {
   };
 }
 
-describe('StorageAdapter contract (MemoryStorageAdapter)', () => {
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+});
+
+describe.each([
+  ['MemoryStorageAdapter', MemoryStorageAdapter],
+  ['IndexedDbStorageAdapter', IndexedDbStorageAdapter],
+])('StorageAdapter contract (%s)', (_name, Adapter) => {
   it('supports save, get, list, count, update, and delete on encrypted records', async () => {
-    const adapter = new MemoryStorageAdapter();
+    const adapter = new Adapter();
 
     expect(await adapter.countProfiles()).toBe(0);
     expect(await adapter.getProfile('p1')).toBeNull();
@@ -42,5 +55,28 @@ describe('StorageAdapter contract (MemoryStorageAdapter)', () => {
     expect(await adapter.countProfiles()).toBe(1);
     expect(await adapter.getProfile('p1')).toBeNull();
     expect(await adapter.getProfile('p2')).toEqual(r2);
+  });
+
+  it('only updates a profile that still exists with the expected key', async () => {
+    const adapter = new Adapter();
+    const original = makeRecord('p1');
+    await adapter.saveProfile(original);
+
+    const newKey = { ...original, keySalt: 'bmV3', ciphertext: 'bmV3Y2lwaGVy' };
+    await adapter.updateProfile(newKey, original.keySalt);
+    expect(await adapter.getProfile('p1')).toEqual(newKey);
+
+    // A session opened before the password change must not write its old version back
+    await expect(adapter.updateProfile(original, original.keySalt)).rejects.toThrow(
+      StaleSessionError,
+    );
+    expect(await adapter.getProfile('p1')).toEqual(newKey);
+
+    // ... nor bring back a deleted profile
+    await adapter.deleteProfile('p1');
+    await expect(adapter.updateProfile(newKey, newKey.keySalt)).rejects.toThrow(
+      StaleSessionError,
+    );
+    expect(await adapter.countProfiles()).toBe(0);
   });
 });

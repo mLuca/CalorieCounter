@@ -30,6 +30,12 @@ const en = {
     discardSignOut: 'Sign out and discard unsaved changes',
     discardSwitchUser: 'Switch user and discard unsaved changes',
   },
+  staleSession: {
+    title: 'Please sign in again',
+    message:
+      'This profile was changed or deleted somewhere else, for example in another browser tab. Your last change here could not be saved.',
+    signIn: 'Go to sign-in',
+  },
   auth: {
     welcomeTitle: 'Welcome to CalorieCounter',
     welcomeSubtitle:
@@ -252,6 +258,76 @@ const en = {
     savedToast: 'Saved encrypted',
     nutritionDataLabel: 'Nutrition data:',
     versionLabel: 'CalorieCounter version {{version}}',
+  },
+  backup: {
+    title: 'Backup',
+    description:
+      'Saves this profile to an encrypted file. To open it, you need the password that is set when you save it.',
+    saveButton: 'Save backup',
+    saved: 'Backup saved. Nobody can open it without your current password, not even you.',
+    downloadStarted:
+      'The download has started. Please check that the file has arrived. To open it, you need your current password.',
+    saveFailed: 'The backup could not be saved. Please try again.',
+  },
+  password: {
+    title: 'Change password',
+    currentLabel: 'Current password',
+    newLabel: 'New password',
+    confirmLabel: 'Confirm new password',
+    changed: 'Your password has been changed.',
+    oldBackups:
+      'Backups you saved earlier can still only be opened with the old password. It is best to save a new one now.',
+    done: 'Done',
+    wrongCurrent: 'The current password is wrong.',
+    failed: 'The password could not be changed. Your old password still works.',
+    biometricTitle: 'Set up biometric login again?',
+    biometricMessage:
+      'It belonged to the old password and was therefore switched off. Do you want to set it up again?',
+  },
+  deleteProfile: {
+    title: 'Delete profile',
+    warning:
+      'The profile “{{username}}” will be permanently deleted, with all its meals, favourites and preferences.',
+    backupHint: 'If you might need the data again, save a backup first.',
+    passwordLabel: 'Password to confirm',
+    copies: 'Backups you have saved will not be deleted.',
+    copiesAndroid:
+      'Backups you have saved will not be deleted. The Google backup of your device may also still contain an encrypted copy.',
+    confirmButton: 'Delete permanently',
+    wrongPassword: 'The password is wrong.',
+    failed: 'The profile could not be deleted. It is still complete.',
+  },
+  restore: {
+    title: 'Restore backup',
+    intro: 'Choose a file you created with “Save backup”.',
+    choose: 'Choose file',
+    chooseOther: 'Choose another file',
+    backupFrom: 'Backup from {{date}}',
+    passwordLabel: 'Backup password',
+    passwordHint:
+      'This is the password that was set when the backup was saved. It will also be the password of the restored profile.',
+    restoreButton: 'Restore',
+    exists:
+      'The profile “{{username}}” already exists on this device, last changed on {{date}}. You can replace it or restore the backup under another name.',
+    existsLocked:
+      'The profile “{{username}}” already exists on this device, last changed on {{date}}, but with a different password. To replace it, sign in to it first. You can also restore the backup under another name.',
+    nameTaken:
+      'The name “{{username}}” already belongs to a different profile on this device. Choose another name for the backup.',
+    replaceButton: 'Replace profile',
+    newNameLabel: 'Other username',
+    copyButton: 'Restore under this name',
+    confirmTitle: 'Replace profile?',
+    confirmMessage:
+      'The version on this device ({{deviceDate}}) will be replaced with the backup from {{backupDate}}. Everything that is only on this device will be lost. After that, the password of the backup applies.',
+    errors: {
+      wrongPassword: 'The password is wrong, or the file is damaged.',
+      notABackup: 'This file is not a valid CalorieCounter backup.',
+      tooNew: 'This backup was created with a newer version of the app. Please update the app.',
+      tooLarge: 'This file is too large to be a backup.',
+      changedMeanwhile:
+        'The profile on this device has changed in the meantime. Please enter the password again.',
+      generic: 'The backup could not be restored. Please try again.',
+    },
   },
 } as const;
 

@@ -31,6 +31,12 @@ const de = {
     discardSignOut: 'Abmelden und Änderungen verwerfen',
     discardSwitchUser: 'Benutzer wechseln und Änderungen verwerfen',
   },
+  staleSession: {
+    title: 'Bitte erneut anmelden',
+    message:
+      'Dieses Profil wurde an anderer Stelle geändert oder gelöscht, zum Beispiel in einem anderen Browser-Tab. Deine letzte Änderung hier konnte nicht gespeichert werden.',
+    signIn: 'Zur Anmeldung',
+  },
   auth: {
     welcomeTitle: 'Willkommen bei CalorieCounter',
     welcomeSubtitle:
@@ -253,6 +259,77 @@ const de = {
     savedToast: 'Verschlüsselt gespeichert',
     nutritionDataLabel: 'Nährwertdaten:',
     versionLabel: 'CalorieCounter Version {{version}}',
+  },
+  backup: {
+    title: 'Sicherung',
+    description:
+      'Speichert dieses Profil verschlüsselt in einer Datei. Zum Öffnen brauchst du das Passwort, das beim Speichern gilt.',
+    saveButton: 'Sicherung speichern',
+    saved: 'Sicherung gespeichert. Ohne dein aktuelles Passwort kann sie niemand öffnen, auch du nicht.',
+    downloadStarted:
+      'Der Download wurde gestartet. Prüfe bitte, ob die Datei angekommen ist. Zum Öffnen brauchst du dein aktuelles Passwort.',
+    saveFailed: 'Die Sicherung konnte nicht gespeichert werden. Bitte versuche es erneut.',
+  },
+  password: {
+    title: 'Passwort ändern',
+    currentLabel: 'Aktuelles Passwort',
+    newLabel: 'Neues Passwort',
+    confirmLabel: 'Neues Passwort bestätigen',
+    changed: 'Dein Passwort wurde geändert.',
+    oldBackups:
+      'Sicherungen, die du früher gespeichert hast, lassen sich weiterhin nur mit dem alten Passwort öffnen. Am besten speicherst du jetzt eine neue.',
+    done: 'Fertig',
+    wrongCurrent: 'Das aktuelle Passwort ist falsch.',
+    failed: 'Das Passwort konnte nicht geändert werden. Dein altes Passwort gilt weiterhin.',
+    biometricTitle: 'Biometrische Anmeldung wieder einrichten?',
+    biometricMessage:
+      'Sie gehörte zum alten Passwort und wurde deshalb ausgeschaltet. Möchtest du sie wieder einrichten?',
+  },
+  deleteProfile: {
+    title: 'Profil löschen',
+    warning:
+      'Das Profil „{{username}}“ wird mit allen Mahlzeiten, Favoriten und Einstellungen endgültig gelöscht.',
+    backupHint: 'Wenn du die Daten vielleicht noch brauchst, speichere vorher eine Sicherung.',
+    passwordLabel: 'Passwort zur Bestätigung',
+    copies: 'Sicherungen, die du gespeichert hast, werden nicht gelöscht.',
+    copiesAndroid:
+      'Sicherungen, die du gespeichert hast, werden nicht gelöscht. Auch in der Google-Sicherung deines Geräts kann noch eine verschlüsselte Kopie liegen.',
+    confirmButton: 'Endgültig löschen',
+    wrongPassword: 'Das Passwort ist falsch.',
+    failed: 'Das Profil konnte nicht gelöscht werden. Es ist noch vollständig vorhanden.',
+  },
+  restore: {
+    title: 'Sicherung wiederherstellen',
+    intro: 'Wähle eine Datei, die du mit „Sicherung speichern“ erstellt hast.',
+    choose: 'Datei auswählen',
+    chooseOther: 'Andere Datei auswählen',
+    backupFrom: 'Sicherung vom {{date}}',
+    passwordLabel: 'Passwort der Sicherung',
+    passwordHint:
+      'Das ist das Passwort, das beim Speichern der Sicherung galt. Es gilt danach auch für das wiederhergestellte Profil.',
+    restoreButton: 'Wiederherstellen',
+    exists:
+      'Das Profil „{{username}}“ gibt es auf diesem Gerät schon, zuletzt geändert am {{date}}. Du kannst es ersetzen oder die Sicherung unter einem anderen Namen wiederherstellen.',
+    existsLocked:
+      'Das Profil „{{username}}“ gibt es auf diesem Gerät schon, zuletzt geändert am {{date}}, aber mit einem anderen Passwort. Um es zu ersetzen, melde dich zuerst dort an. Du kannst die Sicherung auch unter einem anderen Namen wiederherstellen.',
+    nameTaken:
+      'Der Name „{{username}}“ gehört auf diesem Gerät schon zu einem anderen Profil. Wähle einen anderen Namen für die Sicherung.',
+    replaceButton: 'Profil ersetzen',
+    newNameLabel: 'Anderer Benutzername',
+    copyButton: 'Unter diesem Namen wiederherstellen',
+    confirmTitle: 'Profil ersetzen?',
+    confirmMessage:
+      'Der Stand auf diesem Gerät ({{deviceDate}}) wird durch die Sicherung vom {{backupDate}} ersetzt. Alles, was nur auf diesem Gerät ist, geht verloren. Danach gilt das Passwort der Sicherung.',
+    errors: {
+      wrongPassword: 'Das Passwort ist falsch, oder die Datei ist beschädigt.',
+      notABackup: 'Diese Datei ist keine gültige Sicherung von CalorieCounter.',
+      tooNew:
+        'Diese Sicherung wurde mit einer neueren Version der App erstellt. Bitte aktualisiere die App.',
+      tooLarge: 'Diese Datei ist zu groß für eine Sicherung.',
+      changedMeanwhile:
+        'Das Profil auf diesem Gerät wurde inzwischen geändert. Bitte gib das Passwort noch einmal ein.',
+      generic: 'Die Sicherung konnte nicht wiederhergestellt werden. Bitte versuche es erneut.',
+    },
   },
 } as const;
 

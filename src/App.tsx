@@ -5,9 +5,12 @@ import { AppProvider, useApp, type AppProviderProps } from './context/AppContext
 import { AddMealPage } from './pages/AddMealPage';
 import { AuthPage } from './pages/AuthPage';
 import { CalendarPage } from './pages/CalendarPage';
+import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { DailyTrackingPage } from './pages/DailyTrackingPage';
+import { DeleteProfilePage } from './pages/DeleteProfilePage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { FoodPortionPage } from './pages/FoodPortionPage';
+import { RestoreBackupPage } from './pages/RestoreBackupPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { toDateKey } from './utils/dates';
 
@@ -56,6 +59,7 @@ export function AppRoutes() {
           }
         />
         <Route path="/switch-user" element={<AuthPage switchMode />} />
+        <Route path="/restore" element={<RestoreBackupPage />} />
         <Route
           path="/day/:dateKey"
           element={
@@ -117,6 +121,22 @@ export function AppRoutes() {
           element={
             <RequireAuth>
               <SettingsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/settings/password"
+          element={
+            <RequireAuth>
+              <ChangePasswordPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/settings/delete"
+          element={
+            <RequireAuth>
+              <DeleteProfilePage />
             </RequireAuth>
           }
         />

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArchiveRestore,
   ArrowLeft,
   Fingerprint,
   Flame,
@@ -518,6 +519,18 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
                 {t('auth.profilesStored', { count: profileCount })}
               </p>
             )}
+          </div>
+
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              disabled={submitting || biometricPending}
+              onClick={() => navigate('/restore')}
+              className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-emerald-700 transition hover:bg-slate-200/70 disabled:opacity-60 dark:text-emerald-400 dark:hover:bg-slate-800"
+            >
+              <ArchiveRestore className="h-4 w-4" />
+              {t('restore.title')}
+            </button>
           </div>
 
           <div className="mt-4 flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-400">

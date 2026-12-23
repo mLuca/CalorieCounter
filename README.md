@@ -5,6 +5,8 @@ Local-first, AES-256-GCM encrypted calorie and macronutrient tracker designed fo
 ## Features
 
 - **Encrypted Multi-User Profiles**: Password-protected profile setup and switching; usernames, preferences, and meal histories are encrypted locally with PBKDF2-SHA256 + AES-256-GCM behind a swappable `StorageAdapter` (IndexedDB today, ready for a remote web database later).
+- **Backup & Restore**: Save a profile to an encrypted file and restore it on any device, also over an existing profile or as a copy. The file can only be opened with the password the profile had when it was saved.
+- **Account Management**: Change the password or delete a profile.
 - **Daily Tracking**: Weekday & date header with day arrows, calendar button, calorie limit progress, carbs/proteins/fats breakdown, meal list with edit-on-click and confirmation-guarded deletion.
 - **Favourite Meals**: Save meals you eat often, add them to a day with one tap, and edit them without changing past entries.
 - **Barcode Scanner & Food Search**: Camera barcode scanning (`html5-qrcode`) with manual fallback, and search by product name or brand, both using Open Food Facts Germany (with global fallback). Foods used before are suggested while typing.
@@ -90,7 +92,7 @@ The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 #### Keep your data when updating
 
-> **Do not uninstall the app to solve an installation problem.** All profiles are stored only on the phone, and uninstalling or clearing the app's storage deletes them for good.
+> **Do not uninstall the app to solve an installation problem.** All profiles are stored only on the phone, and uninstalling or clearing the app's storage deletes them for good. If there is no other way, save a backup of every profile first (**Preferences → Save backup**) and check that the files are outside the app, for example in Downloads.
 
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`**: The APK is signed with a different key than the installed app. Debug keys are created per computer (`~/.android/debug.keystore`), so an APK from another computer or from GitHub Actions cannot update your installation. Build it on the computer you used before. Keep a copy of that keystore file: without it, installed apps can no longer be updated.
 - **Instrumented Android tests** (`connectedDebugAndroidTest`) uninstall the app afterwards. Run them only on an emulator, see below.

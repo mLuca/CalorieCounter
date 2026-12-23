@@ -15,6 +15,11 @@ public class SystemBarsPlugin extends Plugin {
     @PluginMethod
     public void setTheme(PluginCall call) {
         String theme = call.getString("theme", MainActivity.THEME_SYSTEM);
+        // There is no activity while the app is being closed
+        if (!(getActivity() instanceof MainActivity)) {
+            call.resolve();
+            return;
+        }
         MainActivity activity = (MainActivity) getActivity();
         activity.runOnUiThread(() -> {
             activity.setAppTheme(theme);
