@@ -41,6 +41,7 @@ import {
 import { ExitBackToast } from '../components/ExitBackToast';
 import { SaveErrorBanner } from '../components/SaveErrorBanner';
 import { UnsavedChangesDialog, type LeaveReason } from '../components/UnsavedChangesDialog';
+import { useLatestRef } from '../hooks/useLatestRef';
 import { useToday } from '../hooks/useToday';
 import {
   lookupFoodByBarcode,
@@ -56,6 +57,10 @@ import {
   type RememberedSessionStorage,
 } from '../services/sessionStorage';
 import { playSoundEffect, type SoundEffectType } from '../services/sound';
+import {
+  createDefaultSystemBarsService,
+  type SystemBarsService,
+} from '../services/systemBarsService';
 import {
   createDefaultStorageAdapter,
   type StorageAdapter,
@@ -142,6 +147,7 @@ export interface AppProviderProps {
   rememberedSessionStorage?: RememberedSessionStorage;
   biometricService?: BiometricService;
   appNavigationService?: AppNavigationService;
+  systemBarsService?: SystemBarsService;
   exitConfirmWindowMs?: number;
   pbkdf2Iterations?: number;
   todayOverride?: Date;
@@ -186,6 +192,7 @@ export function AppProvider({
   rememberedSessionStorage: rememberedOverride,
   biometricService: biometricOverride,
   appNavigationService: appNavigationOverride,
+  systemBarsService: systemBarsOverride,
   exitConfirmWindowMs = 2000,
   pbkdf2Iterations,
   todayOverride,
@@ -199,6 +206,10 @@ export function AppProvider({
   const appNavigationService = useMemo(
     () => appNavigationOverride ?? createDefaultAppNavigationService(),
     [appNavigationOverride],
+  );
+  const systemBarsService = useMemo(
+    () => systemBarsOverride ?? createDefaultSystemBarsService(),
+    [systemBarsOverride],
   );
   const isAndroidApp = biometricService.isAndroidApp();
 
@@ -348,6 +359,10 @@ export function AppProvider({
     mediaQuery.addEventListener('change', handler);
     return () => mediaQuery.removeEventListener('change', handler);
   }, [activeTheme]);
+
+  useEffect(() => {
+    void systemBarsService.setTheme(activeTheme);
+  }, [systemBarsService, activeTheme]);
 
   const setPreAuthLanguage = useCallback(
     (lang: Language) => {
@@ -1331,11 +1346,10 @@ export function useHardwareBackButton(handler: () => void, active = true): void 
   // Depend on the stable callback, not the whole context value: re-registering whenever
   // any app state changes would move a parent page above its open modal.
   const registerBackHandler = useContext(AppContext)?.registerBackHandler;
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
+  const handlerRef = useLatestRef(handler);
 
   useEffect(() => {
     if (!registerBackHandler || !active) return;
     return registerBackHandler(handlerRef);
-  }, [registerBackHandler, active]);
+  }, [registerBackHandler, active, handlerRef]);
 }

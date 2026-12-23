@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Visible behind the system bars; used by the launch themes and by MainActivity -->
+    <color name="window_background_light">#FFFFFF</color>
+    <color name="window_background_dark">#0F172A</color>
+</resources>

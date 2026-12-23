@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Camera, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useHardwareBackButton } from '../context/AppContext';
+import { useLatestRef } from '../hooks/useLatestRef';
 import { sanitizeBarcode } from '../services/foodFinder';
 
 export interface BarcodeScannerModalProps {
@@ -51,8 +52,7 @@ export function BarcodeScannerModal({
   const [manualCode, setManualCode] = useState('');
   const detectedRef = useRef(false);
   // Read through a ref so a new callback from the parent does not restart the camera
-  const onDetectedRef = useRef(onDetected);
-  onDetectedRef.current = onDetected;
+  const onDetectedRef = useLatestRef(onDetected);
 
   // Android Back button closes the barcode scanner and returns to add-meal-page
   useHardwareBackButton(onClose, open);
@@ -134,7 +134,7 @@ export function BarcodeScannerModal({
       cancelled = true;
       if (scannerInstance) releaseScanner(scannerInstance);
     };
-  }, [open, readerElementId]);
+  }, [open, readerElementId, onDetectedRef]);
 
   if (!open) return null;
 

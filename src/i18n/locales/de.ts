@@ -82,7 +82,7 @@ const de = {
     openCalendar: 'Kalender öffnen',
     openSettings: 'Einstellungen öffnen',
     switchUser: 'Benutzer wechseln',
-    caloriesConsumed: 'Verbrauchte Kalorien',
+    caloriesConsumed: 'Aufgenommene Kalorien',
     ofLimit: 'von {{limit}} kcal',
     remaining: '{{amount}} kcal übrig',
     overLimit: '{{amount}} kcal über dem Limit',
@@ -251,6 +251,7 @@ const de = {
     biometricLabel: 'Biometrische Anmeldung',
     biometricDescription: 'Dieses Profil per Fingerabdruck oder Gesichtserkennung entsperren',
     savedToast: 'Verschlüsselt gespeichert',
+    nutritionDataLabel: 'Nährwertdaten:',
     versionLabel: 'CalorieCounter Version {{version}}',
   },
 } as const;

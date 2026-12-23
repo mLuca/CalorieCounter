@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
+import { useLatestRef } from '../hooks/useLatestRef';
 import type { Language, ThemeMode } from '../types/models';
 import { toDateKey } from '../utils/dates';
 
@@ -67,9 +68,8 @@ export function SettingsPage() {
   };
 
   // Leaving without blurring the field first (e.g. browser history) must not lose the edit
-  const commitLimitRef = useRef(commitLimit);
-  commitLimitRef.current = commitLimit;
-  useEffect(() => () => commitLimitRef.current(), []);
+  const commitLimitRef = useLatestRef(commitLimit);
+  useEffect(() => () => commitLimitRef.current(), [commitLimitRef]);
 
   const handleBack = () => {
     commitLimit();
@@ -339,6 +339,32 @@ export function SettingsPage() {
             </button>
           </section>
         )}
+
+        {/* Attribution required by the database licence */}
+        <p
+          data-testid="nutrition-data-source"
+          className="pt-1 text-center text-xs text-slate-500 dark:text-slate-400"
+        >
+          {t('settings.nutritionDataLabel')}{' '}
+          <a
+            href="https://world.openfoodfacts.org"
+            target="_blank"
+            rel="noreferrer"
+            className="underline"
+          >
+            Open Food Facts
+          </a>{' '}
+          (
+          <a
+            href="https://opendatacommons.org/licenses/odbl/1-0/"
+            target="_blank"
+            rel="license noreferrer"
+            className="underline"
+          >
+            ODbL
+          </a>
+          )
+        </p>
 
         {/* App version (single source of truth: package.json) */}
         <p

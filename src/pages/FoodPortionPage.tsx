@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
+import { useOverlay } from '../hooks/useOverlay';
 import { generateId } from '../services/crypto';
 import { searchCachedFoods } from '../services/foodCache';
 import {
@@ -250,26 +251,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
     setSelectingBarcode(null);
   }, []);
 
-  // Close search results overlay on Escape key (desktop) and lock background page scrolling
-  useEffect(() => {
-    if (!searchOverlayOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        handleCloseSearchOverlay();
-      }
-    };
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-    };
-  }, [searchOverlayOpen, handleCloseSearchOverlay]);
+  useOverlay(searchOverlayOpen, handleCloseSearchOverlay);
 
   const buildCurrentPortion = (): FoodPortion => ({
     id: resolvedPortionId,

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, Plus, Search, Settings2, Star, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useHardwareBackButton } from '../context/AppContext';
+import { useOverlay } from '../hooks/useOverlay';
 import { filterFavoriteMeals } from '../services/favoriteMeals';
 import { calculateMealTotals } from '../services/nutrition';
 import type { FavoriteMeal } from '../types/models';
@@ -38,26 +39,7 @@ export function FavoritePickerModal({
 
   useHardwareBackButton(onClose, open);
 
-  // Lock background scroll and close on Escape while open
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-    };
-  }, [open, onClose]);
+  useOverlay(open, onClose);
 
   const filteredFavorites = useMemo(
     () => filterFavoriteMeals(favorites, query),
