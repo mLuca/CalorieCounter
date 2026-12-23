@@ -149,6 +149,8 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
    *   clears it as soon as the name changes, and retains default auto-naming rules.
    * - Food items are stored as soon as they are edited, so an unchanged name means there is
    *   nothing to save.
+   * - Leaves without waiting for the encrypted write (the edit is already applied in
+   *   memory), so a slow save can never pull back a user who has moved on.
    */
   const commitAndReturn = async () => {
     const trimmedName = mealName.trim();
@@ -198,10 +200,11 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
         createdAt: existingFavorite?.createdAt ?? now,
         updatedAt: now,
       };
-      await upsertFavoriteMeal(nextFavorite);
+      const saving = upsertFavoriteMeal(nextFavorite);
       clearDraftMealName(resolvedEntityId);
-      playSound('save');
       navigate(returnPath);
+      await saving;
+      playSound('save');
       return;
     }
 
@@ -214,6 +217,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
     if (isUnchanged) {
       clearDraftMealName(resolvedEntityId);
       playSound('click');
+      navigate(returnPath);
     } else {
       const now = new Date().toISOString();
       const existingIndex = existingMeal
@@ -246,12 +250,12 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
         createdAt: existingMeal?.createdAt ?? now,
         updatedAt: now,
       };
-      await upsertMeal(dateKey, nextMeal);
+      const saving = upsertMeal(dateKey, nextMeal);
       clearDraftMealName(resolvedEntityId);
+      navigate(returnPath);
+      await saving;
       playSound('save');
     }
-
-    navigate(returnPath);
   };
 
   useHardwareBackButton(() => {
@@ -270,21 +274,21 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       createdAt: existingFavorite?.createdAt ?? now,
       updatedAt: now,
     };
-    await upsertFavoriteMeal(nextFavorite, pendingOverwriteFavorite.id);
+    const saving = upsertFavoriteMeal(nextFavorite, pendingOverwriteFavorite.id);
     clearDraftMealName(resolvedEntityId);
     setPendingOverwriteFavorite(null);
-    playSound('save');
     navigate(returnPath);
+    await saving;
+    playSound('save');
   };
 
   const handleConfirmDeleteFavorite = async () => {
     setDeleteFavoriteDialogOpen(false);
-    if (existingFavorite) {
-      await deleteFavoriteMeal(existingFavorite.id);
-    }
+    const saving = existingFavorite ? deleteFavoriteMeal(existingFavorite.id) : undefined;
     clearDraftMealName(resolvedEntityId);
-    playSound('delete');
     navigate(returnPath);
+    await saving;
+    playSound('delete');
   };
 
   const handleConfirmDeletePortion = async () => {

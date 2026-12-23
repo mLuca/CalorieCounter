@@ -164,6 +164,31 @@ describe('daily calorie limit', () => {
   });
 });
 
+describe('leaving while a save is still running', () => {
+  it.each([
+    ['deleting', 'Lebensmittel löschen', 'Löschen'],
+    ['applying', 'Übernehmen', null],
+  ])('does not pull the user back after %s a food item', async (_label, action, confirm) => {
+    const user = userEvent.setup();
+    const { storage } = await mountSeeded({ profile: withMeal(), path: mealPath });
+    await user.click(await screen.findByText('Jam'));
+    await screen.findByLabelText('Lebensmittelname');
+    storage.writeDelayMs = 300;
+
+    await user.click(screen.getByRole('button', { name: action }));
+    if (confirm) {
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: confirm }));
+    }
+    // The meal page is reached at once, so a single Back leads to the daily overview
+    expect(screen.getByLabelText('Name der Mahlzeit')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    expect(screen.getByTestId('daily-calories-consumed')).toBeInTheDocument();
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.getByTestId('daily-calories-consumed')).toBeInTheDocument();
+  });
+});
+
 describe('late barcode result', () => {
   it('does not pull the user back after leaving the meal', async () => {
     const user = userEvent.setup();

@@ -479,37 +479,37 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
     playSound('click');
   };
 
+  // Edits are applied in memory at once, so both handlers leave without waiting for the
+  // encrypted write: navigating afterwards could pull back a user who already moved on.
   const handleApply = async () => {
     if (isApplyDisabled) return;
-    if (isFavoriteMode) {
-      await upsertFavoritePortion(
-        resolvedParentId,
-        buildCurrentPortion(),
-        getDraftMealName(resolvedParentId),
-      );
-    } else {
-      await upsertPortion(
-        dateKey,
-        resolvedParentId,
-        buildCurrentPortion(),
-        getDraftMealName(resolvedParentId),
-      );
-    }
-    playSound('save');
+    const saving = isFavoriteMode
+      ? upsertFavoritePortion(
+          resolvedParentId,
+          buildCurrentPortion(),
+          getDraftMealName(resolvedParentId),
+        )
+      : upsertPortion(
+          dateKey,
+          resolvedParentId,
+          buildCurrentPortion(),
+          getDraftMealName(resolvedParentId),
+        );
     navigate(parentPath);
+    await saving;
+    playSound('save');
   };
 
   const handleConfirmDelete = async () => {
     setDeleteDialogOpen(false);
-    if (existingPortion) {
-      if (isFavoriteMode) {
-        await deleteFavoritePortion(resolvedParentId, resolvedPortionId);
-      } else {
-        await deletePortion(dateKey, resolvedParentId, resolvedPortionId);
-      }
-    }
-    playSound('delete');
+    const saving = !existingPortion
+      ? undefined
+      : isFavoriteMode
+        ? deleteFavoritePortion(resolvedParentId, resolvedPortionId)
+        : deletePortion(dateKey, resolvedParentId, resolvedPortionId);
     navigate(parentPath);
+    await saving;
+    playSound('delete');
   };
 
   const amountLabel =
