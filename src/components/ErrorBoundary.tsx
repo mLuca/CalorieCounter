@@ -31,7 +31,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, { hasErro
     if (this.props.onRecover) {
       this.props.onRecover();
     } else {
-      window.location.assign('/');
+      window.location.assign(import.meta.env.BASE_URL);
     }
   };
 

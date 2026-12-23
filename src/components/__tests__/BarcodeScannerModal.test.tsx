@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Html5Qrcode } from 'html5-qrcode';
 import '../../i18n';
 import { BarcodeScannerModal } from '../BarcodeScannerModal';
 
@@ -85,6 +86,21 @@ describe('BarcodeScannerModal', () => {
 
     await act(async () => allow(stream));
     await waitFor(() => expect(stop).toHaveBeenCalled());
+  });
+
+  it('ignores a barcode that is decoded just after closing', async () => {
+    mockCamera(() => new Promise(() => {}));
+    const start = vi
+      .spyOn(Html5Qrcode.prototype, 'start')
+      .mockImplementation(() => new Promise(() => {}));
+    const onDetected = vi.fn();
+    const view = render(<BarcodeScannerModal open onDetected={onDetected} onClose={noop} />);
+    await waitFor(() => expect(start).toHaveBeenCalled(), { timeout: 5000 });
+    const reportDecoded = start.mock.calls[0][2] as (text: string) => void;
+
+    view.rerender(<BarcodeScannerModal open={false} onDetected={onDetected} onClose={noop} />);
+    reportDecoded('4008400404127');
+    expect(onDetected).not.toHaveBeenCalled();
   });
 
   it('does not restart the camera when the parent passes a new callback', async () => {

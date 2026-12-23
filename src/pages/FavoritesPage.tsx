@@ -51,8 +51,8 @@ export function FavoritesPage() {
 
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    await deleteFavoriteMeal(pendingDelete.id);
-    playSound('delete');
+    const saved = await deleteFavoriteMeal(pendingDelete.id);
+    playSound(saved ? 'delete' : 'error');
     setPendingDelete(null);
   };
 

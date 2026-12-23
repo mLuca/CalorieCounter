@@ -68,7 +68,10 @@ describe('meal names', () => {
 
     await user.click(screen.getByRole('button', { name: 'Zurück' }));
     await screen.findByTestId('daily-calories-consumed');
-    expect((await readStored()).logs[TODAY_KEY].meals[0].name).toBe('New name');
+    // Pages navigate before the save has finished, so stored data is awaited
+    await waitFor(async () =>
+      expect((await readStored()).logs[TODAY_KEY].meals[0].name).toBe('New name'),
+    );
   });
 
   it('keeps a deliberately cleared name', async () => {
@@ -107,7 +110,9 @@ describe('food cache', () => {
     await user.type(await nameField(), ' 2');
     await user.click(screen.getByRole('button', { name: 'Zurück' }));
     await screen.findByTestId('daily-calories-consumed');
-    expect((await readStored()).logs[TODAY_KEY].meals[0].name).toBe('Old name 2');
+    await waitFor(async () =>
+      expect((await readStored()).logs[TODAY_KEY].meals[0].name).toBe('Old name 2'),
+    );
     expect(await cachedCalories(readStored, 'Bread')).toBe(300);
   });
 
@@ -120,7 +125,9 @@ describe('food cache', () => {
     await user.type(amount, '150');
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
     await nameField();
-    expect((await readStored()).logs[TODAY_KEY].meals[0].portions[0].amount).toBe(150);
+    await waitFor(async () =>
+      expect((await readStored()).logs[TODAY_KEY].meals[0].portions[0].amount).toBe(150),
+    );
     expect(await cachedCalories(readStored, 'Bread')).toBe(300);
 
     await user.click(screen.getByText('Bread'));
@@ -129,7 +136,7 @@ describe('food cache', () => {
     await user.type(calories, '275');
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
     await nameField();
-    expect(await cachedCalories(readStored, 'Bread')).toBe(275);
+    await waitFor(async () => expect(await cachedCalories(readStored, 'Bread')).toBe(275));
   });
 });
 
@@ -160,7 +167,9 @@ describe('daily calorie limit', () => {
     await user.type(input, '1900');
     await user.click(screen.getByRole('button', { name: 'Zurück' }));
     expect(await screen.findByText('von 1900 kcal')).toBeInTheDocument();
-    expect((await readStored()).preferences.dailyCalorieLimit).toBe(1900);
+    await waitFor(async () =>
+      expect((await readStored()).preferences.dailyCalorieLimit).toBe(1900),
+    );
   });
 });
 

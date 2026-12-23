@@ -96,16 +96,18 @@ export interface AppContextValue {
   enableBiometricsForCurrentUser: () => Promise<BiometricEnrollResult>;
   disableBiometricsForCurrentUser: () => Promise<void>;
   showSoftKeyboard: () => Promise<void>;
-  updatePreferences: (partial: Partial<UserPreferences>) => Promise<void>;
-  upsertMeal: (dateKey: string, meal: Meal) => Promise<void>;
-  deleteMeal: (dateKey: string, mealId: string) => Promise<void>;
+  // The edit functions below apply the change at once. Their promise resolves to whether it
+  // was also stored; a failed save is kept and retried through `SaveErrorBanner`.
+  updatePreferences: (partial: Partial<UserPreferences>) => Promise<boolean>;
+  upsertMeal: (dateKey: string, meal: Meal) => Promise<boolean>;
+  deleteMeal: (dateKey: string, mealId: string) => Promise<boolean>;
   upsertPortion: (
     dateKey: string,
     mealId: string,
     portion: FoodPortion,
     fallbackMealName?: string,
-  ) => Promise<void>;
-  deletePortion: (dateKey: string, mealId: string, portionId: string) => Promise<void>;
+  ) => Promise<boolean>;
+  deletePortion: (dateKey: string, mealId: string, portionId: string) => Promise<boolean>;
   favoriteMeals: FavoriteMeal[];
   saveFavoriteMeal: (
     name: string,
@@ -115,14 +117,14 @@ export interface AppContextValue {
   upsertFavoriteMeal: (
     favorite: FavoriteMeal,
     overwriteExistingId?: string,
-  ) => Promise<void>;
-  deleteFavoriteMeal: (favoriteId: string) => Promise<void>;
+  ) => Promise<boolean>;
+  deleteFavoriteMeal: (favoriteId: string) => Promise<boolean>;
   upsertFavoritePortion: (
     favoriteId: string,
     portion: FoodPortion,
     fallbackFavoriteName?: string,
-  ) => Promise<void>;
-  deleteFavoritePortion: (favoriteId: string, portionId: string) => Promise<void>;
+  ) => Promise<boolean>;
+  deleteFavoritePortion: (favoriteId: string, portionId: string) => Promise<boolean>;
   addFavoriteMealToDay: (dateKey: string, favoriteId: string) => Promise<Meal | null>;
   getDraftMealName: (mealId: string) => string | undefined;
   setDraftMealName: (mealId: string, name: string) => void;
@@ -347,10 +349,8 @@ export function AppProvider({
 
   const playSound = useCallback((effect: SoundEffectType) => {
     const enabled = sessionRef.current?.profile.preferences.soundEnabled ?? true;
-    // Never signal success for a change that could not be stored
-    const claimsSuccess = effect === 'save' || effect === 'delete';
-    playSoundEffect(claimsSuccess && saveQueue.hasFailed ? 'error' : effect, enabled);
-  }, [saveQueue]);
+    playSoundEffect(effect, enabled);
+  }, []);
 
   /**
    * Applies an immutable transform to the active profile, updates React state immediately
@@ -393,7 +393,9 @@ export function AppProvider({
 
   const closeLeavePrompt = (canLeave: boolean) => {
     leavePrompt?.resolve(canLeave);
-    setLeavePrompt(null);
+    // Only close the prompt this handler belongs to: a retry may finish after the user has
+    // cancelled, and must not close a newer prompt whose answer is still awaited
+    setLeavePrompt((current) => (current === leavePrompt ? null : current));
   };
 
   /** Switches to another unlocked session, or to none, dropping state of the previous one. */
@@ -607,7 +609,7 @@ export function AppProvider({
 
   const updatePreferences = useCallback(
     async (partial: Partial<UserPreferences>) => {
-      await mutateProfile((profile) => ({
+      return mutateProfile((profile) => ({
         ...profile,
         preferences: {
           ...profile.preferences,
@@ -620,7 +622,7 @@ export function AppProvider({
 
   const upsertMeal = useCallback(
     async (dateKey: string, meal: Meal) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
         const existingIndex = existingLog.meals.findIndex((m) => m.id === meal.id);
 
@@ -663,7 +665,7 @@ export function AppProvider({
 
   const deleteMeal = useCallback(
     async (dateKey: string, mealId: string) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey];
         if (!existingLog) return profile;
 
@@ -710,7 +712,7 @@ export function AppProvider({
       portion: FoodPortion,
       fallbackMealName?: string,
     ) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
         const mealIndex = existingLog.meals.findIndex((m) => m.id === mealId);
         const now = new Date().toISOString();
@@ -798,7 +800,7 @@ export function AppProvider({
 
   const deletePortion = useCallback(
     async (dateKey: string, mealId: string, portionId: string) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey];
         if (!existingLog) return profile;
 
@@ -903,7 +905,7 @@ export function AppProvider({
    */
   const upsertFavoriteMeal = useCallback(
     async (favorite: FavoriteMeal, overwriteExistingId?: string) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
         const now = new Date().toISOString();
         const trimmedName = favorite.name.trim();
@@ -947,7 +949,7 @@ export function AppProvider({
 
   const deleteFavoriteMeal = useCallback(
     async (favoriteId: string) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
         const nextFavorites = existingFavorites.filter((f) => f.id !== favoriteId);
         return {
@@ -961,7 +963,7 @@ export function AppProvider({
 
   const upsertFavoritePortion = useCallback(
     async (favoriteId: string, portion: FoodPortion, fallbackFavoriteName?: string) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
         const favIndex = existingFavorites.findIndex((f) => f.id === favoriteId);
         const now = new Date().toISOString();
@@ -1007,7 +1009,7 @@ export function AppProvider({
 
   const deleteFavoritePortion = useCallback(
     async (favoriteId: string, portionId: string) => {
-      await mutateProfile((profile) => {
+      return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
         const now = new Date().toISOString();
         const nextFavorites = existingFavorites.map((fav) => {
@@ -1035,7 +1037,7 @@ export function AppProvider({
   const addFavoriteMealToDay = useCallback(
     async (dateKey: string, favoriteId: string): Promise<Meal | null> => {
       let createdMeal: Meal | null = null;
-      await mutateProfile((profile) => {
+      const stored = await mutateProfile((profile) => {
         const favorite = (profile.favoriteMeals ?? []).find((f) => f.id === favoriteId);
         if (!favorite) return profile;
 
@@ -1054,7 +1056,7 @@ export function AppProvider({
           },
         };
       });
-      return createdMeal;
+      return stored ? createdMeal : null;
     },
     [mutateProfile],
   );

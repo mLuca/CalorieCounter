@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { MockAppNavigationService } from '../../services/appNavigationService';
+import { MockBiometricService } from '../../services/biometricService';
 import * as sound from '../../services/sound';
 import {
   PASSWORD,
@@ -199,5 +201,68 @@ describe('saving, signing out and switching users', () => {
       }),
     );
     await waitFor(async () => expect((await readStored()).preferences.theme).toBe('dark'));
+  });
+
+  it('lets the user cancel while a retry is running and sign out once it has succeeded', async () => {
+    const user = userEvent.setup();
+    const { storage, readStored } = await mountSeeded({ path: '/settings' });
+    await screen.findByLabelText(/Kalorienlimit/);
+    storage.failWrites = true;
+    await user.click(screen.getByRole('radio', { name: 'Dunkel' }));
+    await user.click(signOutButton());
+    const dialog = await screen.findByRole('dialog');
+
+    storage.failWrites = false;
+    storage.writeDelayMs = 200;
+    await user.click(within(dialog).getByRole('button', { name: 'Erneut versuchen' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(signOutButton()).toBeEnabled());
+    await user.click(signOutButton());
+    expect(await screen.findByLabelText('Passwort')).toBeInTheDocument();
+    expect((await readStored()).preferences.theme).toBe('dark');
+  });
+
+  it('cancels the dialog with the Android Back button and stays on the settings page', async () => {
+    const user = userEvent.setup();
+    const appNavigationService = new MockAppNavigationService();
+    const { storage } = await mountSeeded({ props: { appNavigationService } });
+    await user.click(await screen.findByRole('button', { name: 'Einstellungen öffnen' }));
+
+    storage.failWrites = true;
+    await user.click(screen.getByRole('radio', { name: 'Dunkel' }));
+    await user.click(signOutButton());
+    await screen.findByRole('dialog');
+
+    act(() => appNavigationService.triggerBack());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Kalorienlimit/)).toBeInTheDocument();
+
+    act(() => appNavigationService.triggerBack());
+    expect(await screen.findByTestId('daily-calories-consumed')).toBeInTheDocument();
+  });
+
+  it('plays the normal sound for actions unrelated to an earlier failed save', async () => {
+    const user = userEvent.setup();
+    const { storage } = await mountSeeded({
+      props: {
+        appNavigationService: new MockAppNavigationService(),
+        biometricService: new MockBiometricService({ available: true }),
+      },
+    });
+    await screen.findByLabelText('Passwort');
+    await signInFromSwitchUser(user);
+    await user.click(await screen.findByRole('button', { name: 'Einstellungen öffnen' }));
+    const biometricSwitch = await screen.findByRole('switch', { name: /biometr/i });
+    storage.failWrites = true;
+    await user.click(screen.getByRole('radio', { name: 'Dunkel' }));
+    await screen.findByTestId('save-error-banner');
+
+    const playSoundEffect = vi.spyOn(sound, 'playSoundEffect');
+    await user.click(biometricSwitch);
+    await waitFor(() => expect(playSoundEffect).toHaveBeenCalledWith('save', true));
+    expect(playSoundEffect).not.toHaveBeenCalledWith('error', expect.anything());
+    playSoundEffect.mockRestore();
   });
 });

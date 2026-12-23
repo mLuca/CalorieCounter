@@ -12,21 +12,19 @@ export interface BarcodeScannerModalProps {
 
 interface CameraScanner {
   stop: () => Promise<void>;
-  clear: () => void;
 }
 
 /**
  * Stops the camera if it is running. `html5-qrcode` throws synchronously (instead of
  * rejecting) when the camera never started or is still starting, so both paths are handled.
+ * `clear()` is deliberately not called: React removes the container anyway, and because it
+ * looks the container up by ID, it could empty the one of a scanner reopened meanwhile.
  */
 function releaseScanner(scanner: CameraScanner): void {
   try {
-    scanner
-      .stop()
-      .then(() => scanner.clear())
-      .catch(() => {
-        // The scanner element is already gone; the camera itself has been stopped
-      });
+    scanner.stop().catch(() => {
+      // The scanner element is already gone; the camera itself has been stopped
+    });
   } catch {
     // Not running: nothing to release
   }
@@ -104,7 +102,8 @@ export function BarcodeScannerModal({
             qrbox: { width: 250, height: 140 },
           },
           (decodedText) => {
-            if (detectedRef.current) return;
+            // A frame may still be decoded just after closing
+            if (cancelled || detectedRef.current) return;
             const cleaned = sanitizeBarcode(decodedText);
             if (cleaned.length >= 4) {
               detectedRef.current = true;

@@ -40,17 +40,20 @@ export class SaveQueue {
   }
 
   /**
-   * Waits for all queued writes (including ones added meanwhile) and gives a failed
-   * snapshot one more attempt. Resolves to `true` once nothing is left unsaved.
+   * Gives previously failed changes one more attempt, then waits for all queued writes.
+   * The attempt is queued first so that edits made while it runs are waited for as well.
+   * Resolves to `true` only when nothing is left unsaved.
    */
   async flush(): Promise<boolean> {
+    if (this.failed) void this.scheduleWrite();
+
     let awaited: Promise<boolean>;
     do {
       awaited = this.tail;
       await awaited;
     } while (awaited !== this.tail);
 
-    return this.unsaved === null ? true : this.retry();
+    return this.unsaved === null;
   }
 
   /** Drops unsaved changes, e.g. after the user chose to sign out without saving. */

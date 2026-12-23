@@ -496,20 +496,18 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
           getDraftMealName(resolvedParentId),
         );
     navigate(parentPath);
-    await saving;
-    playSound('save');
+    playSound((await saving) ? 'save' : 'error');
   };
 
   const handleConfirmDelete = async () => {
     setDeleteDialogOpen(false);
     const saving = !existingPortion
-      ? undefined
+      ? true
       : isFavoriteMode
         ? deleteFavoritePortion(resolvedParentId, resolvedPortionId)
         : deletePortion(dateKey, resolvedParentId, resolvedPortionId);
     navigate(parentPath);
-    await saving;
-    playSound('delete');
+    playSound((await saving) ? 'delete' : 'error');
   };
 
   const amountLabel =

@@ -83,6 +83,40 @@ describe('SaveQueue', () => {
     expect(stored.at(-1)).toBe(retried);
   });
 
+  it.each([
+    ['stored', true],
+    ['failing', false],
+  ])('flush also covers a %s edit made while it retries', async (_label, lateSucceeds) => {
+    const outcomes = [false, true, lateSucceeds];
+    const stored: UnlockedSession[] = [];
+    const queue = new SaveQueue(async (session) => {
+      const succeeds = outcomes.shift();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (!succeeds) throw new Error('disk full');
+      stored.push(session);
+    });
+    const late = snapshot('late');
+    await queue.enqueue(snapshot('early'));
+
+    const flushed = queue.flush();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    void queue.enqueue(late);
+
+    expect(await flushed).toBe(lateSucceeds);
+    expect(stored.includes(late)).toBe(lateSucceeds);
+    expect(queue.hasFailed).toBe(!lateSucceeds);
+  });
+
+  it('flush does not repeat a write that fails while it is waiting', async () => {
+    const save = vi.fn(async () => {
+      throw new Error('disk full');
+    });
+    const queue = new SaveQueue(save);
+    void queue.enqueue(snapshot('a'));
+    expect(await queue.flush()).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it('drops unsaved changes only when told to', async () => {
     const save = vi.fn(async () => {
       throw new Error('disk full');

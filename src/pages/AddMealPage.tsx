@@ -203,8 +203,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       const saving = upsertFavoriteMeal(nextFavorite);
       clearDraftMealName(resolvedEntityId);
       navigate(returnPath);
-      await saving;
-      playSound('save');
+      playSound((await saving) ? 'save' : 'error');
       return;
     }
 
@@ -253,8 +252,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       const saving = upsertMeal(dateKey, nextMeal);
       clearDraftMealName(resolvedEntityId);
       navigate(returnPath);
-      await saving;
-      playSound('save');
+      playSound((await saving) ? 'save' : 'error');
     }
   };
 
@@ -278,27 +276,23 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
     clearDraftMealName(resolvedEntityId);
     setPendingOverwriteFavorite(null);
     navigate(returnPath);
-    await saving;
-    playSound('save');
+    playSound((await saving) ? 'save' : 'error');
   };
 
   const handleConfirmDeleteFavorite = async () => {
     setDeleteFavoriteDialogOpen(false);
-    const saving = existingFavorite ? deleteFavoriteMeal(existingFavorite.id) : undefined;
+    const saving = existingFavorite ? deleteFavoriteMeal(existingFavorite.id) : true;
     clearDraftMealName(resolvedEntityId);
     navigate(returnPath);
-    await saving;
-    playSound('delete');
+    playSound((await saving) ? 'delete' : 'error');
   };
 
   const handleConfirmDeletePortion = async () => {
     if (!portionPendingDelete) return;
-    if (isFavoriteMode) {
-      await deleteFavoritePortion(resolvedEntityId, portionPendingDelete.id);
-    } else {
-      await deletePortion(dateKey, resolvedEntityId, portionPendingDelete.id);
-    }
-    playSound('delete');
+    const saved = isFavoriteMode
+      ? await deleteFavoritePortion(resolvedEntityId, portionPendingDelete.id)
+      : await deletePortion(dateKey, resolvedEntityId, portionPendingDelete.id);
+    playSound(saved ? 'delete' : 'error');
     setPortionPendingDelete(null);
   };
 
@@ -628,7 +622,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
           existingFavorites={favoriteMeals}
           onSave={async (favName, overwriteId) => {
             const saved = await saveFavoriteMeal(favName, portions, overwriteId);
-            playSound('save');
+            playSound(saved ? 'save' : 'error');
             if (saved) setSavedFavoriteNotice(t('favorites.savedNotice', { name: favName }));
           }}
           onClose={() => setSaveFavoriteModalOpen(false)}
