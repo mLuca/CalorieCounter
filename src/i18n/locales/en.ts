@@ -250,6 +250,7 @@ const en = {
     biometricLabel: 'Biometric login',
     biometricDescription: 'Unlock this profile with fingerprint or face recognition',
     savedToast: 'Saved encrypted',
+    nutritionDataLabel: 'Nutrition data:',
     versionLabel: 'CalorieCounter version {{version}}',
   },
 } as const;

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Info, Star, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useHardwareBackButton } from '../context/AppContext';
+import { useOverlay } from '../hooks/useOverlay';
 import { checkFavoriteNameConflict } from '../services/favoriteMeals';
 import type { FavoriteMeal, FoodPortion } from '../types/models';
 
@@ -61,26 +62,7 @@ export function SaveFavoriteModal({
 
   useHardwareBackButton(handleDismiss, open);
 
-  // Lock background scroll and support Escape key while open
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        handleDismiss();
-      }
-    };
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-    };
-  });
+  useOverlay(open, handleDismiss);
 
   if (!open) return null;
 

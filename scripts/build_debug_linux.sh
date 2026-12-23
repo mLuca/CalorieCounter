@@ -21,19 +21,23 @@ echo " CalorieCounter - Android Debug Build (Linux)"
 echo "========================================"
 echo ""
 
-echo "[1/4] Running unit tests (npm test)..."
+echo "[1/5] Checking code style and common mistakes (npm run lint)..."
+npm run lint
+
+echo ""
+echo "[2/5] Running unit tests (npm test)..."
 npm test
 
 echo ""
-echo "[2/4] Building web bundle (npm run build)..."
+echo "[3/5] Building web bundle (npm run build)..."
 npm run build
 
 echo ""
-echo "[3/4] Syncing Capacitor Android project (npm run cap:sync)..."
-npm run cap:sync
+echo "[4/5] Copying the web bundle into the Android project (npx cap sync android)..."
+npx cap sync android
 
 echo ""
-echo "[4/4] Building Android debug APK (./gradlew assembleDebug)..."
+echo "[5/5] Building Android debug APK (./gradlew assembleDebug)..."
 (
   cd android
   ./gradlew assembleDebug

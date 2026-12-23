@@ -23,9 +23,17 @@ import com.getcapacitor.WebViewListener;
  */
 public class MainActivity extends BridgeActivity {
 
+    static final String THEME_LIGHT = "light";
+    static final String THEME_DARK = "dark";
+    static final String THEME_SYSTEM = "system";
+
+    /** Theme selected in the app; the web app reports it after every start. */
+    private String appTheme = THEME_SYSTEM;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(BiometricAuthPlugin.class);
+        registerPlugin(SystemBarsPlugin.class);
         super.onCreate(savedInstanceState);
         applySystemBarAppearance();
         applyWebViewWindowInsets();
@@ -77,14 +85,34 @@ public class MainActivity extends BridgeActivity {
         applySystemBarAppearance();
     }
 
-    /**
-     * Matches status bar and navigation bar icon contrast to the current system night mode
-     * so icons remain legible against the activity window background.
-     */
-    private void applySystemBarAppearance() {
+    /** Applies the theme selected in the app. Must be called on the UI thread. */
+    void setAppTheme(String theme) {
+        appTheme = theme;
+        applySystemBarAppearance();
+    }
+
+    /** An explicit light or dark theme always wins over the night mode of the system. */
+    private boolean isDarkMode() {
+        if (THEME_DARK.equals(appTheme)) {
+            return true;
+        }
+        if (THEME_LIGHT.equals(appTheme)) {
+            return false;
+        }
         int nightModeFlags =
             getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        boolean isDarkMode = nightModeFlags == Configuration.UI_MODE_NIGHT_YES;
+        return nightModeFlags == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * Matches the status and navigation bar to the theme. With edge-to-edge rendering the bars
+     * are transparent and the WebView is inset, so their color is the window background.
+     */
+    private void applySystemBarAppearance() {
+        boolean isDarkMode = isDarkMode();
+        getWindow().setBackgroundDrawableResource(
+            isDarkMode ? R.color.window_background_dark : R.color.window_background_light
+        );
 
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
             getWindow(),

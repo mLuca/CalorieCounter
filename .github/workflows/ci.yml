@@ -33,6 +33,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
       - name: Run unit & UI tests
         run: npm test
 
@@ -68,11 +71,12 @@ jobs:
       - name: Sync Capacitor Android project
         run: npm run cap:sync
 
-      - name: Assemble Android Debug APK
+      # The instrumented test needs a device to run, so here it is only compiled
+      - name: Assemble Android Debug APK and instrumented test
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug :app:assembleDebugAndroidTest
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v6
