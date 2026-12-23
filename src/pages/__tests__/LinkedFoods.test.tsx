@@ -116,6 +116,41 @@ describe('link between a food and its database product', () => {
     expect(chip()).toBeInTheDocument();
   });
 
+  it('stores an emptied nutrient as a custom 0 that does not return', async () => {
+    const user = userEvent.setup();
+    const { readStored } = await openPortion(linkedPortion);
+    await nameField();
+    await user.clear(fats());
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
+    await waitFor(async () => {
+      const [stored] = (await readStored()).logs[TODAY_KEY].meals[0].portions;
+      expect(stored).toMatchObject({ hasCustomNutrients: true, nutrientsPerUnit: { fats: 0 } });
+    });
+
+    await user.click(await screen.findByText('Nutella 450g Glas'));
+    await nameField();
+    await user.click(screen.getByRole('radio', { name: 'Esslöffel' }));
+    await user.click(screen.getByRole('radio', { name: '100 g' }));
+    expect(fats()).toHaveValue(0);
+  });
+
+  it('shows no portion size while the portion cannot be selected', async () => {
+    await openPortion(linkedPortion);
+    await nameField();
+    expect(screen.getByRole('radio', { name: 'Portion' })).toBeDisabled();
+    expect(screen.queryByTestId('serving-size-badge')).not.toBeInTheDocument();
+  });
+
+  it('accepts every value a unit change produces as valid input', async () => {
+    const user = userEvent.setup();
+    await openPortion(linkedPortion);
+    await nameField();
+    await user.click(screen.getByRole('radio', { name: 'Esslöffel' }));
+    expect(calories()).toHaveValue(80.85);
+    expect(calories()).toBeValid();
+    expect(fats()).toBeValid();
+  });
+
   it('is removed for good once a unit is chosen after both changes', async () => {
     const user = userEvent.setup();
     await openPortion(linkedPortion);

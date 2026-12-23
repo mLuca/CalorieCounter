@@ -117,13 +117,9 @@ export interface AppContextValue {
     overwriteExistingId?: string,
   ) => Promise<boolean>;
   deleteFavoriteMeal: (favoriteId: string) => Promise<boolean>;
-  upsertFavoritePortion: (
-    favoriteId: string,
-    portion: FoodPortion,
-    fallbackFavoriteName?: string,
-  ) => Promise<boolean>;
+  upsertFavoritePortion: (favoriteId: string, portion: FoodPortion) => Promise<boolean>;
   deleteFavoritePortion: (favoriteId: string, portionId: string) => Promise<boolean>;
-  /** Foods of a new favourite that has no name yet; kept in memory until it gets one */
+  /** Foods of new favourites, kept in memory until the editor stores the favourite */
   favoriteDrafts: Readonly<Record<string, FoodPortion[]>>;
   discardFavoriteDraft: (favoriteId: string) => void;
   addFavoriteMealToDay: (dateKey: string, favoriteId: string) => Promise<Meal | null>;
@@ -971,69 +967,46 @@ export function AppProvider({
   );
 
   /**
-   * Adds or updates a food of a favourite. A new favourite without a name stays a draft, so
-   * nameless entries never reach the favourites list. The food itself is cached either way.
+   * Adds or updates a food of a favourite. A new favourite stays a draft until the editor has
+   * checked its name and stores it with `upsertFavoriteMeal`, so neither nameless nor duplicate
+   * entries reach the favourites list. The food itself is cached either way.
    */
   const upsertFavoritePortion = useCallback(
-    async (favoriteId: string, portion: FoodPortion, fallbackFavoriteName?: string) => {
-      const draftName =
-        draftMealNamesRef.current.get(favoriteId)?.trim() || fallbackFavoriteName?.trim() || '';
-      const draftPortions = favoriteDrafts[favoriteId] ?? [];
-      const previousDraft = draftPortions.find((p) => p.id === portion.id);
-      const nextDraft = previousDraft
-        ? draftPortions.map((p) => (p.id === portion.id ? portion : p))
-        : [...draftPortions, portion];
+    async (favoriteId: string, portion: FoodPortion) => {
+      const withPortion = (portions: FoodPortion[]) =>
+        portions.some((p) => p.id === portion.id)
+          ? portions.map((p) => (p.id === portion.id ? portion : p))
+          : [...portions, portion];
+      const now = new Date().toISOString();
       const isStored = sessionRef.current?.profile.favoriteMeals?.some((f) => f.id === favoriteId);
 
-      if (!isStored && !draftName) {
-        setFavoriteDrafts((drafts) => ({ ...drafts, [favoriteId]: nextDraft }));
+      if (!isStored) {
+        const previousPortion = favoriteDrafts[favoriteId]?.find((p) => p.id === portion.id);
+        setFavoriteDrafts((drafts) => ({
+          ...drafts,
+          [favoriteId]: withPortion(drafts[favoriteId] ?? []),
+        }));
         return mutateProfile((profile) => ({
           ...profile,
-          foodCache: updateFoodCache(profile, previousDraft, portion, new Date().toISOString()),
+          foodCache: updateFoodCache(profile, previousPortion, portion, now),
         }));
       }
 
-      discardFavoriteDraft(favoriteId);
       return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
-        const favIndex = existingFavorites.findIndex((f) => f.id === favoriteId);
-        const now = new Date().toISOString();
-
-        let nextFavorites: FavoriteMeal[];
-        let previousPortion: FoodPortion | undefined = previousDraft;
-        if (favIndex >= 0) {
-          const targetFav = existingFavorites[favIndex];
-          const portionIndex = targetFav.portions.findIndex((p) => p.id === portion.id);
-          previousPortion = targetFav.portions[portionIndex];
-          const nextPortions =
-            portionIndex >= 0
-              ? targetFav.portions.map((p, idx) => (idx === portionIndex ? portion : p))
-              : [...targetFav.portions, portion];
-          const updatedFav: FavoriteMeal = {
-            ...targetFav,
-            portions: nextPortions,
-            updatedAt: now,
-          };
-          nextFavorites = existingFavorites.map((f, idx) => (idx === favIndex ? updatedFav : f));
-        } else {
-          const newFav: FavoriteMeal = {
-            id: favoriteId,
-            name: draftName,
-            portions: nextDraft,
-            createdAt: now,
-            updatedAt: now,
-          };
-          nextFavorites = [...existingFavorites, newFav];
-        }
-
+        const previousPortion = existingFavorites
+          .find((f) => f.id === favoriteId)
+          ?.portions.find((p) => p.id === portion.id);
         return {
           ...profile,
           foodCache: updateFoodCache(profile, previousPortion, portion, now),
-          favoriteMeals: nextFavorites,
+          favoriteMeals: existingFavorites.map((f) =>
+            f.id === favoriteId ? { ...f, portions: withPortion(f.portions), updatedAt: now } : f,
+          ),
         };
       });
     },
-    [mutateProfile, favoriteDrafts, discardFavoriteDraft],
+    [mutateProfile, favoriteDrafts],
   );
 
   const deleteFavoritePortion = useCallback(

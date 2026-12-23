@@ -524,11 +524,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const handleApply = async () => {
     if (isApplyDisabled) return;
     const saving = isFavoriteMode
-      ? upsertFavoritePortion(
-          resolvedParentId,
-          buildCurrentPortion(),
-          getDraftMealName(resolvedParentId),
-        )
+      ? upsertFavoritePortion(resolvedParentId, buildCurrentPortion())
       : upsertPortion(
           dateKey,
           resolvedParentId,
@@ -711,7 +707,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
                   <X className="h-4 w-4" />
                 </button>
               </span>
-              {activeLink.servingSize && (
+              {activeLink.servingSize && !isPortionDisabled && (
                 <span
                   data-testid="serving-size-badge"
                   className="rounded-md bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -803,7 +799,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
                     id={`portion-${key}`}
                     type="number"
                     min="0"
-                    step="0.1"
+                    step="any"
                     value={nutrientForm.text[key]}
                     onChange={(e) => handleNutrientChange(key, e.target.value)}
                     placeholder={isMissing ? t('portion.missingPlaceholder') : undefined}

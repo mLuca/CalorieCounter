@@ -179,7 +179,7 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
       return;
     }
 
-    if (!usernameEdited) return;
+    if (!usernameEdited || !username.trim()) return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {

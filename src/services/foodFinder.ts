@@ -1,6 +1,6 @@
 import { decodeHTML } from 'entities/decode';
 import type { NutrientKey, NutrientValues } from '../types/models';
-import { NUTRIENT_KEYS, roundNutrient, scaleNutrients } from './nutrition';
+import { NUTRIENT_KEYS, scaleNutrients } from './nutrition';
 
 /**
  * Decodes HTML character entities returned by Open Food Facts (e.g. `&quot;` -> `"`,
@@ -258,11 +258,12 @@ function readNutriments(
   return values;
 }
 
+/** Rounds to the two decimals the inputs show, so small amounts per serving do not become 0 */
 function roundAll(values: NutrientValues): NutrientValues {
   const rounded: NutrientValues = {};
   for (const key of NUTRIENT_KEYS) {
     const value = values[key];
-    if (value !== undefined) rounded[key] = roundNutrient(value);
+    if (value !== undefined) rounded[key] = Math.round(value * 100) / 100;
   }
   return rounded;
 }

@@ -421,6 +421,14 @@ describe('Open Food Facts food-finder service', () => {
       expect(result.nutrientsPerPortion).toEqual({ calories: 180, carbs: 18, fats: 5.4 });
     });
 
+    it('keeps small converted values instead of rounding them to 0', async () => {
+      const result = await lookup({
+        serving_quantity: 15,
+        nutriments: { 'energy-kcal_100g': 20, fat_100g: 0.3 },
+      });
+      expect(result.nutrientsPerPortion).toEqual({ calories: 3, fats: 0.05 });
+    });
+
     it('leaves out missing and negative values, but keeps a real 0', async () => {
       const result = await lookup({
         nutriments: { 'energy-kcal_100g': 0, carbohydrates_100g: -1, fat_100g: '0' },

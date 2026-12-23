@@ -291,6 +291,45 @@ describe('new favourites', () => {
     });
   });
 
+  it('are not stored under a name in use before the conflict is resolved', async () => {
+    const user = userEvent.setup();
+    const now = '2026-11-20T00:00:00.000Z';
+    const { readStored } = await mountSeeded({
+      profile: {
+        favoriteMeals: [
+          {
+            id: 'old',
+            name: 'Porridge',
+            portions: [makePortion('p1', 'Oats', 370)],
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      },
+      path: editor,
+    });
+    await user.type(await screen.findByLabelText('Name des Favoriten'), 'Porridge');
+    await addFood(user, 'Milk');
+    await waitFor(async () => expect(await cachedCalories(readStored, 'Milk')).toBeDefined());
+    expect((await readStored()).favoriteMeals).toHaveLength(1);
+    expect(screen.getByLabelText('Name des Favoriten')).toHaveValue('Porridge');
+
+    // A free name stores the favourite, next to the existing one
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Abbrechen' }),
+    );
+    expect((await readStored()).favoriteMeals).toHaveLength(1);
+    await user.type(screen.getByLabelText('Name des Favoriten'), ' 2');
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    await waitFor(async () =>
+      expect((await readStored()).favoriteMeals?.map((f) => [f.name, f.portions.length])).toEqual([
+        ['Porridge', 1],
+        ['Porridge 2', 1],
+      ]),
+    );
+  });
+
   it('can be discarded without a name', async () => {
     const user = userEvent.setup();
     const { readStored } = await mountSeeded({ path: editor });

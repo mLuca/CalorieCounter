@@ -257,8 +257,8 @@ export function toNutrientProfile(values: NutrientValues): NutrientProfile {
 /**
  * Compares the form with the database it is linked to:
  * - `custom`: the user entered values of their own, including ones the database lacks
- * - `changed`: a value the database does know was replaced. Only this suggests a different
- *   food; adding a missing value does not.
+ * - `changed`: a value the database does know was replaced or emptied. Only this suggests a
+ *   different food; adding a missing value does not.
  */
 export function compareWithDatabase(
   form: NutrientForm,
@@ -269,8 +269,9 @@ export function compareWithDatabase(
   let custom = false;
   let changed = false;
   for (const key of candidates) {
-    const value = form.current[key];
-    if (value === undefined) continue;
+    // Still unknown is no answer, but a field the user emptied is saved as 0
+    if (form.current[key] === undefined && form.unknown.includes(key)) continue;
+    const value = form.current[key] ?? 0;
     const known = expected[key];
     if (known === undefined) {
       custom = true;

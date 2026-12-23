@@ -152,6 +152,32 @@ describe('comparing with the database', () => {
     expect(compareWithDatabase(legacy, DATABASE).custom).toBe(true);
   });
 
+  it('treats an emptied known value as a change to 0, also after saving and reopening', () => {
+    const emptied = editNutrient(loadDatabaseNutrients(DATABASE, '100g'), 'carbs', '');
+    expect(compareWithDatabase(emptied, DATABASE)).toEqual({ custom: true, changed: true });
+    const inTablespoons = visit(emptied, ['tbsp'], DATABASE);
+    expect(compareWithDatabase(inTablespoons, DATABASE)).toEqual({ custom: true, changed: true });
+
+    const reopened = loadNutrientForm(
+      {
+        unit: '100g',
+        nutrientsPerUnit: toNutrientProfile(emptied.current),
+        missingNutrients: getMissingNutrients(emptied),
+        hasCustomNutrients: compareWithDatabase(emptied, DATABASE).custom,
+      },
+      DATABASE,
+    );
+    expect(visit(reopened, ['tbsp', '100g'], DATABASE).text.carbs).toBe('0');
+    expect(visit(reopened, ['portion', '100g'], DATABASE).text.carbs).toBe('0');
+  });
+
+  it('does not treat an emptied 0 or a still unknown value as a change', () => {
+    const database = { per100g: { calories: 0, carbs: 5 } };
+    let form = editNutrient(loadDatabaseNutrients(database, '100g'), 'calories', '');
+    form = editNutrient(editNutrient(form, 'fats', '3'), 'fats', '');
+    expect(compareWithDatabase(form, database)).toEqual({ custom: false, changed: false });
+  });
+
   it('treats completing a missing value as custom, but not as a changed food', () => {
     const database = { per100g: { calories: 50 } };
     const form = editNutrient(loadDatabaseNutrients(database, '100g'), 'carbs', '3', database);
