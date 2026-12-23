@@ -61,6 +61,14 @@ export interface UnlockedSession {
   >;
 }
 
+/** What has to be decided before a backup can be stored on this device. */
+export type RestoreConflict =
+  | { kind: 'none' }
+  /** The same profile exists. `keySalt` identifies the version the user agreed to replace. */
+  | { kind: 'sameProfile'; canReplace: boolean; updatedAt: string; keySalt: string }
+  /** Another profile uses the name */
+  | { kind: 'nameTaken' };
+
 /**
  * Orchestrates encrypted user profile creation, authentication, user switching,
  * and re-encryption on save using any injected `StorageAdapter`.
@@ -286,6 +294,74 @@ export class ProfileService {
     const { record, session: next } = await this.sealProfile(session.profile, newPassword);
     await this.storage.updateProfile(record, session.envelopeMeta.keySalt);
     return next;
+  }
+
+  /**
+   * Compares an opened backup with the stored profiles. Replacing the same profile requires
+   * access to it: either it is the active one, or the backup's password opens it as well.
+   */
+  async findRestoreConflict(
+    backup: UserProfileData,
+    password: string,
+    activeProfileId: string | null,
+  ): Promise<RestoreConflict> {
+    const sameName = await this.findRecordByUsername(backup.username);
+    if (sameName && sameName.id !== backup.id) return { kind: 'nameTaken' };
+
+    const existing = await this.storage.getProfile(backup.id);
+    if (!existing) return { kind: 'none' };
+    return {
+      kind: 'sameProfile',
+      canReplace: existing.id === activeProfileId || (await this.canOpen(existing, password)),
+      updatedAt: existing.updatedAt,
+      keySalt: existing.keySalt,
+    };
+  }
+
+  private async canOpen(record: EncryptedProfileRecord, password: string): Promise<boolean> {
+    const key = await deriveEncryptionKey(password, record.keySalt, record.iterations);
+    try {
+      await decryptProfileData(record.ciphertext, record.iv, key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Adds a backup as a new profile. With `newUsername` it becomes an independent copy. */
+  async restoreAsNew(
+    backup: UserProfileData,
+    password: string,
+    newUsername?: string,
+  ): Promise<UnlockedSession> {
+    const profile =
+      newUsername === undefined
+        ? backup
+        : { ...backup, id: generateId(), username: requireValidUsername(newUsername) };
+    // Checked again, as another tab may have added a profile since the backup was opened
+    if (
+      (await this.findRecordByUsername(profile.username)) ||
+      (await this.storage.getProfile(profile.id))
+    ) {
+      throw new UsernameTakenError();
+    }
+    const { record, session } = await this.sealProfile(profile, password);
+    await this.storage.saveProfile(record);
+    return session;
+  }
+
+  /**
+   * Replaces the stored version of the same profile. `expectedKeySalt` comes from
+   * `findRestoreConflict()`; throws `StaleSessionError` if the profile has changed since.
+   */
+  async restoreOverExisting(
+    backup: UserProfileData,
+    password: string,
+    expectedKeySalt: string,
+  ): Promise<UnlockedSession> {
+    const { record, session } = await this.sealProfile(backup, password);
+    await this.storage.updateProfile(record, expectedKeySalt);
+    return session;
   }
 
   async deleteProfile(profileId: string): Promise<void> {

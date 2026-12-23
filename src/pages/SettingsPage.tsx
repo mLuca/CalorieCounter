@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArchiveRestore,
+  Download,
   Fingerprint,
   LogOut,
   Monitor,
@@ -11,14 +13,19 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Notice } from '../components/Notice';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
+import { useBackupSaver } from '../hooks/useBackupSaver';
 import { useLatestRef } from '../hooks/useLatestRef';
 import type { Language, ThemeMode } from '../types/models';
 import { toDateKey } from '../utils/dates';
 
 const MIN_CALORIE_LIMIT = 100;
 const MAX_CALORIE_LIMIT = 20000;
+
+const SECONDARY_BUTTON_CLASS =
+  'inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
 /**
  * Preferences Page (`settings`).
@@ -28,7 +35,7 @@ const MAX_CALORIE_LIMIT = 20000;
  * - Language (German / English)
  * - Theme (Light / Dark / System)
  * - Sound effects on/off
- * Plus switching user profiles or locking the active encrypted session.
+ * Plus switching user profiles, locking the active encrypted session, and backups.
  */
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -52,6 +59,7 @@ export function SettingsPage() {
   const savedLimitRef = useRef(profile?.preferences.dailyCalorieLimit ?? 2000);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const backup = useBackupSaver();
 
   /** Saves a finished edit of the calorie limit, or restores the saved value if invalid. */
   const commitLimit = () => {
@@ -339,6 +347,46 @@ export function SettingsPage() {
             </button>
           </section>
         )}
+
+        {/* Backup of the active profile */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            {t('backup.title')}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {t('backup.description')}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              disabled={backup.saving}
+              onClick={() => {
+                commitLimit();
+                void backup.save();
+              }}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              <Download className="h-4 w-4" />
+              {t('backup.saveButton')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                navigate('/restore');
+              }}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              <ArchiveRestore className="h-4 w-4" />
+              {t('restore.title')}
+            </button>
+          </div>
+          {backup.message && (
+            <div className="mt-3">
+              <Notice kind={backup.message.kind}>{backup.message.text}</Notice>
+            </div>
+          )}
+        </section>
 
         {/* Attribution required by the database licence */}
         <p

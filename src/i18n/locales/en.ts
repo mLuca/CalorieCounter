@@ -259,6 +259,48 @@ const en = {
     nutritionDataLabel: 'Nutrition data:',
     versionLabel: 'CalorieCounter version {{version}}',
   },
+  backup: {
+    title: 'Backup',
+    description:
+      'Saves this profile to an encrypted file. To open it, you need the password that is set when you save it.',
+    saveButton: 'Save backup',
+    saved: 'Backup saved. Nobody can open it without your current password, not even you.',
+    downloadStarted:
+      'The download has started. Please check that the file has arrived. To open it, you need your current password.',
+    saveFailed: 'The backup could not be saved. Please try again.',
+  },
+  restore: {
+    title: 'Restore backup',
+    intro: 'Choose a file you created with “Save backup”.',
+    choose: 'Choose file',
+    chooseOther: 'Choose another file',
+    backupFrom: 'Backup from {{date}}',
+    passwordLabel: 'Backup password',
+    passwordHint:
+      'This is the password that was set when the backup was saved. It will also be the password of the restored profile.',
+    restoreButton: 'Restore',
+    exists:
+      'The profile “{{username}}” already exists on this device, last changed on {{date}}. You can replace it or restore the backup under another name.',
+    existsLocked:
+      'The profile “{{username}}” already exists on this device, last changed on {{date}}, but with a different password. To replace it, sign in to it first. You can also restore the backup under another name.',
+    nameTaken:
+      'The name “{{username}}” already belongs to a different profile on this device. Choose another name for the backup.',
+    replaceButton: 'Replace profile',
+    newNameLabel: 'Other username',
+    copyButton: 'Restore under this name',
+    confirmTitle: 'Replace profile?',
+    confirmMessage:
+      'The version on this device ({{deviceDate}}) will be replaced with the backup from {{backupDate}}. Everything that is only on this device will be lost. After that, the password of the backup applies.',
+    errors: {
+      wrongPassword: 'The password is wrong, or the file is damaged.',
+      notABackup: 'This file is not a valid CalorieCounter backup.',
+      tooNew: 'This backup was created with a newer version of the app. Please update the app.',
+      tooLarge: 'This file is too large to be a backup.',
+      changedMeanwhile:
+        'The profile on this device has changed in the meantime. Please enter the password again.',
+      generic: 'The backup could not be restored. Please try again.',
+    },
+  },
 } as const;
 
 export default en;

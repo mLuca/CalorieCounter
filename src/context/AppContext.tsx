@@ -38,6 +38,19 @@ import {
   type BiometricEnrollResult,
   type BiometricService,
 } from '../services/biometricService';
+import {
+  backupFileName,
+  createBackup,
+  minBackupIterations,
+  openBackup,
+  readBackupFile,
+  type BackupFile,
+} from '../services/backup';
+import {
+  createDefaultBackupFileService,
+  type BackupFileService,
+  type BackupSaveResult,
+} from '../services/backupFileService';
 import { ExitBackToast } from '../components/ExitBackToast';
 import { SaveErrorBanner } from '../components/SaveErrorBanner';
 import { StaleSessionDialog } from '../components/StaleSessionDialog';
@@ -49,7 +62,11 @@ import {
   searchFoodsByQuery,
   type FoodLookupResult,
 } from '../services/foodFinder';
-import { ProfileService, type UnlockedSession } from '../services/profileService';
+import {
+  ProfileService,
+  type RestoreConflict,
+  type UnlockedSession,
+} from '../services/profileService';
 import { SaveQueue } from '../services/saveQueue';
 import {
   createDefaultDevicePrefsStorage,
@@ -66,10 +83,23 @@ import {
   createDefaultStorageAdapter,
   type StorageAdapter,
 } from '../services/storage/StorageAdapter';
+import { toDateKey } from '../utils/dates';
 
 export interface AuthOptions {
   rememberMe?: boolean;
 }
+
+/** A decrypted backup, waiting for the user to decide how to restore it */
+export interface OpenedBackup {
+  profile: UserProfileData;
+  password: string;
+  conflict: RestoreConflict;
+}
+
+export type RestoreChoice =
+  | { mode: 'add' }
+  | { mode: 'replace'; keySalt: string }
+  | { mode: 'copy'; username: string };
 
 export interface AppContextValue {
   session: UnlockedSession | null;
@@ -100,6 +130,15 @@ export interface AppContextValue {
   enableBiometricsForCurrentUser: () => Promise<BiometricEnrollResult>;
   disableBiometricsForCurrentUser: () => Promise<void>;
   showSoftKeyboard: () => Promise<void>;
+  /** Saves the active profile, including changes that are not stored yet, to a file */
+  saveBackup: () => Promise<BackupSaveResult>;
+  readBackup: (file: File) => Promise<BackupFile>;
+  unlockBackup: (backup: BackupFile, password: string) => Promise<OpenedBackup>;
+  /**
+   * Stores a backup and signs in to it. Resolves to `false` when the user chose to stay
+   * because of unsaved changes.
+   */
+  restoreBackup: (backup: OpenedBackup, choice: RestoreChoice) => Promise<boolean>;
   // The edit functions below apply the change at once. Their promise resolves to whether it
   // was also stored; a failed save is kept and retried through `SaveErrorBanner`.
   updatePreferences: (partial: Partial<UserPreferences>) => Promise<boolean>;
@@ -149,6 +188,7 @@ export interface AppProviderProps {
   biometricService?: BiometricService;
   appNavigationService?: AppNavigationService;
   systemBarsService?: SystemBarsService;
+  backupFileService?: BackupFileService;
   exitConfirmWindowMs?: number;
   pbkdf2Iterations?: number;
   todayOverride?: Date;
@@ -194,6 +234,7 @@ export function AppProvider({
   biometricService: biometricOverride,
   appNavigationService: appNavigationOverride,
   systemBarsService: systemBarsOverride,
+  backupFileService: backupFileOverride,
   exitConfirmWindowMs = 2000,
   pbkdf2Iterations,
   todayOverride,
@@ -211,6 +252,10 @@ export function AppProvider({
   const systemBarsService = useMemo(
     () => systemBarsOverride ?? createDefaultSystemBarsService(),
     [systemBarsOverride],
+  );
+  const backupFileService = useMemo(
+    () => backupFileOverride ?? createDefaultBackupFileService(),
+    [backupFileOverride],
   );
   const isAndroidApp = biometricService.isAndroidApp();
 
@@ -550,6 +595,97 @@ export function AppProvider({
     setLastUsername(devicePrefs.getLastUsername());
     await refreshProfileCount();
   }, [replaceSession, devicePrefs, refreshProfileCount]);
+
+  const saveBackup = useCallback(async (): Promise<BackupSaveResult> => {
+    const active = sessionRef.current;
+    if (!active) throw new Error('No active profile');
+    const contents = await createBackup(active, __APP_VERSION__);
+    return backupFileService.save(backupFileName(toDateKey(today)), contents);
+  }, [backupFileService, today]);
+
+  const readBackup = useCallback(
+    (file: File) => readBackupFile(file, minBackupIterations(pbkdf2Iterations)),
+    [pbkdf2Iterations],
+  );
+
+  const unlockBackup = useCallback(
+    async (backup: BackupFile, password: string): Promise<OpenedBackup> => {
+      const opened = await openBackup(backup, password);
+      // The date of the last change is read from storage, so pending changes must be there
+      await saveQueue.flush();
+      const conflict = await profileService.findRestoreConflict(
+        opened,
+        password,
+        sessionRef.current?.profile.id ?? null,
+      );
+      return { profile: opened, password, conflict };
+    },
+    [profileService, saveQueue],
+  );
+
+  /**
+   * Gives the remembered key of a profile its current value. Keys of other profiles are left
+   * alone. Returns whether this profile was remembered.
+   */
+  const updateRememberedKey = useCallback(
+    async (current: UnlockedSession): Promise<boolean> => {
+      const remembered = await rememberedStorage.load();
+      if (remembered?.profileId !== current.profile.id) return false;
+      try {
+        await rememberedStorage.save({ profileId: current.profile.id, key: current.key });
+      } catch {
+        // The old key no longer fits, so the user has to enter the password next time
+        await rememberedStorage.clear();
+      }
+      return true;
+    },
+    [rememberedStorage],
+  );
+
+  const restoreBackup = useCallback(
+    async ({ profile, password }: OpenedBackup, choice: RestoreChoice): Promise<boolean> => {
+      if (!(await prepareToLeaveSession('switchUser'))) return false;
+
+      // Nothing changes for the current session unless the backup has been stored
+      await saveQueue.runExclusive(async () => {
+        const restored =
+          choice.mode === 'replace'
+            ? await profileService.restoreOverExisting(profile, password, choice.keySalt)
+            : await profileService.restoreAsNew(
+                profile,
+                password,
+                choice.mode === 'copy' ? choice.username : undefined,
+              );
+        replaceSession(restored);
+        setPendingBiometricSetup(false);
+        setBiometricEnabledForCurrentUser(false);
+        devicePrefs.setLastUsername(restored.profile.username);
+        setLastUsername(restored.profile.username);
+
+        if (isAndroidApp) {
+          // An enrollment of the replaced version holds a key that no longer fits
+          await biometricService.unenroll(restored.profile.id);
+        } else if (!(await updateRememberedKey(restored))) {
+          // Like signing in without "Remember me"
+          await rememberedStorage.clear();
+        }
+      });
+      await refreshProfileCount();
+      return true;
+    },
+    [
+      prepareToLeaveSession,
+      saveQueue,
+      profileService,
+      replaceSession,
+      devicePrefs,
+      isAndroidApp,
+      biometricService,
+      updateRememberedKey,
+      rememberedStorage,
+      refreshProfileCount,
+    ],
+  );
 
   const enableBiometricsForCurrentUser = useCallback(async (): Promise<BiometricEnrollResult> => {
     const active = sessionRef.current;
@@ -1260,6 +1396,10 @@ export function AppProvider({
       enableBiometricsForCurrentUser,
       disableBiometricsForCurrentUser,
       showSoftKeyboard,
+      saveBackup,
+      readBackup,
+      unlockBackup,
+      restoreBackup,
       updatePreferences,
       upsertMeal,
       deleteMeal,
@@ -1305,6 +1445,10 @@ export function AppProvider({
       enableBiometricsForCurrentUser,
       disableBiometricsForCurrentUser,
       showSoftKeyboard,
+      saveBackup,
+      readBackup,
+      unlockBackup,
+      restoreBackup,
       updatePreferences,
       upsertMeal,
       deleteMeal,

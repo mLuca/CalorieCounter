@@ -8,6 +8,7 @@ import { CalendarPage } from './pages/CalendarPage';
 import { DailyTrackingPage } from './pages/DailyTrackingPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { FoodPortionPage } from './pages/FoodPortionPage';
+import { RestoreBackupPage } from './pages/RestoreBackupPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { toDateKey } from './utils/dates';
 
@@ -56,6 +57,7 @@ export function AppRoutes() {
           }
         />
         <Route path="/switch-user" element={<AuthPage switchMode />} />
+        <Route path="/restore" element={<RestoreBackupPage />} />
         <Route
           path="/day/:dateKey"
           element={

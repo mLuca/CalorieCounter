@@ -94,7 +94,7 @@ export function makeCachedFood(name: string, calories: number): CachedFoodItem {
 
 export interface MountSeededOptions {
   /** Called right before the app starts, e.g. to make its first reads fail */
-  beforeMount?: (storage: ControllableStorage) => void;
+  beforeMount?: (storage: ControllableStorage, profileId: string) => unknown;
   profile?: Partial<UserProfileData>;
   path?: string;
   /** Pass `null` to follow the system clock */
@@ -118,7 +118,7 @@ export async function mountSeeded({
   const rememberedSession = new MemoryRememberedSessionStorage();
   await rememberedSession.save({ profileId: session.profile.id, key: session.key });
   storage.writeCount = 0;
-  beforeMount?.(storage);
+  await beforeMount?.(storage, session.profile.id);
 
   const view = render(
     <AppProvider
