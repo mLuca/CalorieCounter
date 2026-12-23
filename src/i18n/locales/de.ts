@@ -62,8 +62,8 @@ const de = {
     biometricSetupSkip: 'Überspringen',
     biometricEnrollTitle: 'Biometrische Anmeldung einrichten',
     biometricEnrollSubtitle: 'Bestätige deine Biometrie für {{username}}',
-    profilesStored: '{{count}} verschlüsseltes Profil auf diesem Gerät',
-    profilesStored_plural: '{{count}} verschlüsselte Profile auf diesem Gerät',
+    profilesStored_one: '{{count}} verschlüsseltes Profil auf diesem Gerät',
+    profilesStored_other: '{{count}} verschlüsselte Profile auf diesem Gerät',
     encryptionNote: 'Alle Profildaten, Einstellungen und Einträge werden lokal mit AES-256-GCM verschlüsselt gespeichert.',
     errors: {
       usernameTooShort: 'Der Benutzername muss mindestens 2 Zeichen lang sein.',
@@ -95,8 +95,8 @@ const de = {
     noMealsYet: 'Für diesen Tag wurden noch keine Mahlzeiten eingetragen.',
     deleteMealTitle: 'Mahlzeit löschen?',
     deleteMealMessage: 'Möchtest du "{{name}}" wirklich dauerhaft aus diesem Tag entfernen?',
-    portionsCount: '{{count}} Zutat',
-    portionsCount_plural: '{{count}} Zutaten',
+    portionsCount_one: '{{count}} Zutat',
+    portionsCount_other: '{{count}} Zutaten',
     deleteMealAria: 'Mahlzeit {{name}} löschen',
   },
   meal: {
@@ -154,6 +154,11 @@ const de = {
     searchErrorUnexpected: 'Unerwarteter Fehler bei der Datenbanksuche. Bitte erneut versuchen.',
     applyButton: 'Übernehmen',
     barcodeBadge: 'Barcode: {{barcode}}',
+    unlinkProduct: 'Verknüpfung zum Datenbankprodukt lösen',
+    missingPlaceholder: 'fehlt',
+    missingNotice: 'Einige Nährwerte sind nicht bekannt. Leere Felder zählen als 0.',
+    customNutrientsNotice: 'Deine Nährwerte weichen von der Datenbank ab.',
+    useDatabaseValues: 'Datenbankwerte verwenden',
     servingSizeBadge: 'Portion: {{size}}',
     unitLabel: 'Gewichtseinheit',
     units: {
@@ -213,6 +218,9 @@ const de = {
     deleteTitle: 'Favorit löschen?',
     deleteMessage: 'Möchtest du den Favoriten „{{name}}“ wirklich dauerhaft löschen?',
     deleteAria: 'Favorit {{name}} löschen',
+    discardDraft: 'Entwurf verwerfen',
+    discardDraftTitle: 'Entwurf verwerfen?',
+    discardDraftMessage: 'Dieser Favorit ist noch nicht gespeichert. Möchtest du ihn wirklich verwerfen?',
     importedBadgeAria: 'Aus Favorit hinzugefügt (unverändert)',
   },
   calendar: {

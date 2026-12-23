@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import {
   MemoryDevicePrefsStorage,
   MemoryRememberedSessionStorage,
 } from '../../services/sessionStorage';
+import { ProfileService } from '../../services/profileService';
 import { MemoryStorageAdapter } from '../../services/storage/StorageAdapter';
 
 const FIXED_TODAY = new Date(2026, 10, 28);
@@ -349,5 +350,77 @@ describe('Login, Remember Me (Web), and Biometrics (Android) flows', () => {
       expect(screen.getByLabelText(/benutzername|username/i)).toHaveValue('Ben');
     });
     expect(unlockSpy).not.toHaveBeenCalled();
+  });
+
+  it('looks up biometrics once after typing and never offers them under another name', async () => {
+    const storage = new MemoryStorageAdapter();
+    const service = new ProfileService(storage, FAST_ITERATIONS);
+    const devicePrefs = new MemoryDevicePrefsStorage();
+    const bio = new MockBiometricService({ available: true });
+    for (const name of ['Tim', 'Anna']) {
+      const { profile } = await service.createProfile(name, 'pass1234');
+      await bio.enroll(profile.id, 'key', '');
+    }
+    devicePrefs.setLastUsername('Tim');
+    bio.setNextOutcome('cancel');
+    const lookup = vi.spyOn(ProfileService.prototype, 'findProfileIdByUsername');
+    const unlockButton = () => screen.queryByRole('button', { name: /mit biometrie entsperren/i });
+
+    mountApp({ storage, devicePrefs, biometricService: bio });
+    await waitFor(() => expect(unlockButton()).toBeInTheDocument());
+    // The prefilled name is checked by the startup check alone
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    const username = screen.getByLabelText('Benutzername');
+    fireEvent.change(username, { target: { value: '' } });
+    expect(unlockButton()).not.toBeInTheDocument();
+    expect(username).toHaveValue('');
+    for (const value of ['A', 'An', 'Ann', 'Anna']) {
+      fireEvent.change(username, { target: { value } });
+      // Real keystrokes are apart, so a lookup without a delay would start in between
+      await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    }
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => expect(unlockButton()).toBeInTheDocument());
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(lookup).toHaveBeenLastCalledWith('Anna');
+    lookup.mockRestore();
+  });
+
+  it('does not refill the last user when creating another profile', async () => {
+    const user = userEvent.setup();
+    const storage = new MemoryStorageAdapter();
+    await new ProfileService(storage, FAST_ITERATIONS).createProfile('Tim', 'pass1234');
+    const devicePrefs = new MemoryDevicePrefsStorage();
+    devicePrefs.setLastUsername('Tim');
+    mountApp({ storage, devicePrefs });
+    expect(await screen.findByLabelText('Benutzername')).toHaveValue('Tim');
+    await user.click(screen.getByRole('button', { name: 'Neues Profil' }));
+    expect(screen.getByLabelText('Benutzername')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Anmelden' }));
+    expect(screen.getByLabelText('Benutzername')).toHaveValue('Tim');
+  });
+
+  it('remembers the language of the last profile for the sign-in screen', async () => {
+    const user = userEvent.setup();
+    const storage = new MemoryStorageAdapter();
+    const service = new ProfileService(storage, FAST_ITERATIONS);
+    await service.createProfile('Tim', 'pass1234', { language: 'en' });
+    const devicePrefs = new MemoryDevicePrefsStorage();
+    devicePrefs.setLastUsername('Tim');
+
+    const app = mountApp({ storage, devicePrefs });
+    await user.type(await screen.findByLabelText('Passwort'), 'pass1234');
+    await user.click(screen.getByRole('button', { name: 'Entsperren' }));
+    await user.click(await screen.findByRole('button', { name: 'Open preferences' }));
+    await user.click(screen.getByRole('button', { name: /sign out/i }));
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument();
+
+    app.unmount();
+    mountApp({ storage, devicePrefs });
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'DE' })));
+    expect(devicePrefs.getLastLanguage()).toBe('de');
   });
 });

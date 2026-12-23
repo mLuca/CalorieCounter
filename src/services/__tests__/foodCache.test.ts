@@ -153,6 +153,9 @@ describe('foodCache service', () => {
     expect(effective).toHaveLength(1);
     expect(effective[0].name).toBe('Apfel');
     expect(effective[0].source).toBe('manual');
+
+    // An existing cache is complete, so the history is not searched again
+    expect(getEffectiveFoodCache({ ...legacyProfile, foodCache: [] })).toEqual([]);
   });
 
   it('decodes any HTML entities before saving to or reading from cache', () => {

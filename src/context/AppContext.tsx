@@ -27,10 +27,8 @@ import {
   clonePortions,
 } from '../services/favoriteMeals';
 import { generateId } from '../services/crypto';
-import {
-  getEffectiveFoodCache,
-  upsertFoodCacheFromPortion,
-} from '../services/foodCache';
+import { upsertFoodCacheFromPortion } from '../services/foodCache';
+import { resolveAutoMealName } from '../services/mealNaming';
 import {
   createDefaultAppNavigationService,
   type AppNavigationService,
@@ -119,12 +117,11 @@ export interface AppContextValue {
     overwriteExistingId?: string,
   ) => Promise<boolean>;
   deleteFavoriteMeal: (favoriteId: string) => Promise<boolean>;
-  upsertFavoritePortion: (
-    favoriteId: string,
-    portion: FoodPortion,
-    fallbackFavoriteName?: string,
-  ) => Promise<boolean>;
+  upsertFavoritePortion: (favoriteId: string, portion: FoodPortion) => Promise<boolean>;
   deleteFavoritePortion: (favoriteId: string, portionId: string) => Promise<boolean>;
+  /** Foods of new favourites, kept in memory until the editor stores the favourite */
+  favoriteDrafts: Readonly<Record<string, FoodPortion[]>>;
+  discardFavoriteDraft: (favoriteId: string) => void;
   addFavoriteMealToDay: (dateKey: string, favoriteId: string) => Promise<Meal | null>;
   getDraftMealName: (mealId: string) => string | undefined;
   setDraftMealName: (mealId: string, name: string) => void;
@@ -177,7 +174,7 @@ function updateFoodCache(
   saved: FoodPortion,
   timestampIso: string,
 ): CachedFoodItem[] {
-  const cache = getEffectiveFoodCache(profile);
+  const cache = profile.foodCache ?? [];
   if (previous && hasSameFoodData(previous, saved)) return cache;
   return upsertFoodCacheFromPortion(cache, saved, timestampIso);
 }
@@ -230,7 +227,7 @@ export function AppProvider({
   const [profileCount, setProfileCount] = useState(0);
   const [isInitializing, setIsInitializing] = useState(true);
   const [preAuthLanguage, setPreAuthLanguageState] = useState<Language>(
-    DEFAULT_PREFERENCES.language,
+    () => devicePrefs.getLastLanguage() ?? DEFAULT_PREFERENCES.language,
   );
   const [lastUsername, setLastUsername] = useState<string | null>(() =>
     devicePrefs.getLastUsername(),
@@ -242,6 +239,7 @@ export function AppProvider({
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [exitToastFading, setExitToastFading] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [favoriteDrafts, setFavoriteDrafts] = useState<Record<string, FoodPortion[]>>({});
   const [leavePrompt, setLeavePrompt] = useState<{
     reason: LeaveReason;
     resolve: (canLeave: boolean) => void;
@@ -325,6 +323,14 @@ export function AppProvider({
     }
   }, [activeLanguage]);
 
+  // Remember the profile's language on this device, so the sign-in screen keeps using it
+  const profileLanguage = session?.profile.preferences.language;
+  useEffect(() => {
+    if (!profileLanguage) return;
+    setPreAuthLanguageState(profileLanguage);
+    devicePrefs.setLastLanguage(profileLanguage);
+  }, [profileLanguage, devicePrefs]);
+
   // Synchronize light/dark/system theme and react to OS color-scheme changes in system mode
   const activeTheme = session?.profile.preferences.theme ?? 'system';
   useEffect(() => {
@@ -343,9 +349,13 @@ export function AppProvider({
     return () => mediaQuery.removeEventListener('change', handler);
   }, [activeTheme]);
 
-  const setPreAuthLanguage = useCallback((lang: Language) => {
-    setPreAuthLanguageState(lang);
-  }, []);
+  const setPreAuthLanguage = useCallback(
+    (lang: Language) => {
+      setPreAuthLanguageState(lang);
+      devicePrefs.setLastLanguage(lang);
+    },
+    [devicePrefs],
+  );
 
   const playSound = useCallback((effect: SoundEffectType) => {
     const enabled = sessionRef.current?.profile.preferences.soundEnabled ?? true;
@@ -406,6 +416,7 @@ export function AppProvider({
       sessionRef.current = next;
       setSession(next);
       draftMealNamesRef.current.clear();
+      setFavoriteDrafts({});
     },
     [saveQueue],
   );
@@ -690,21 +701,6 @@ export function AppProvider({
     [mutateProfile],
   );
 
-  /**
-   * Resolves the automatic meal name when the user has not typed a custom name or picked
-   * a preset: uses the sole food item's name for 1-item meals, and falls back to the
-   * generic localized "Mahlzeit <Number>" / "Meal <Number>" for 0 or 2+ items.
-   */
-  const resolveAutoMealName = useCallback(
-    (portions: FoodPortion[], mealNumber: number): string => {
-      if (portions.length === 1 && portions[0].name.trim()) {
-        return portions[0].name.trim();
-      }
-      return i18n.t('meal.defaultName', { index: mealNumber });
-    },
-    [],
-  );
-
   const upsertPortion = useCallback(
     async (
       dateKey: string,
@@ -738,7 +734,7 @@ export function AppProvider({
               nextName = draftName;
               nextIsAutoNamed = false;
             } else {
-              nextName = resolveAutoMealName(nextPortions, mealIndex + 1);
+              nextName = resolveAutoMealName(mealId, nextPortions, existingLog.meals);
               nextIsAutoNamed = true;
             }
           } else if (draftName) {
@@ -768,7 +764,7 @@ export function AppProvider({
             draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
           const isAutoNamed = customName.length === 0;
           const resolvedName = isAutoNamed
-            ? resolveAutoMealName([portion], existingLog.meals.length + 1)
+            ? resolveAutoMealName(mealId, [portion], existingLog.meals)
             : customName;
 
           const newMeal: Meal = {
@@ -795,7 +791,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile, resolveAutoMealName],
+    [mutateProfile],
   );
 
   const deletePortion = useCallback(
@@ -805,14 +801,14 @@ export function AppProvider({
         if (!existingLog) return profile;
 
         const now = new Date().toISOString();
-        const nextMeals = existingLog.meals.map((meal, mealIdx) => {
+        const nextMeals = existingLog.meals.map((meal) => {
           if (meal.id !== mealId) return meal;
           const nextPortions = meal.portions.filter((p) => p.id !== portionId);
           const removed = nextPortions.length !== meal.portions.length;
           return {
             ...meal,
             ...(meal.isAutoNamed
-              ? { name: resolveAutoMealName(nextPortions, mealIdx + 1) }
+              ? { name: resolveAutoMealName(mealId, nextPortions, existingLog.meals) }
               : {}),
             ...(removed && meal.isUnmodifiedFavorite ? { isUnmodifiedFavorite: false } : {}),
             portions: nextPortions,
@@ -832,7 +828,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile, resolveAutoMealName],
+    [mutateProfile],
   );
 
   const favoriteMeals = useMemo(
@@ -898,6 +894,14 @@ export function AppProvider({
     [mutateProfile],
   );
 
+  const discardFavoriteDraft = useCallback((favoriteId: string) => {
+    setFavoriteDrafts((drafts) => {
+      if (!(favoriteId in drafts)) return drafts;
+      const { [favoriteId]: _discarded, ...others } = drafts;
+      return others;
+    });
+  }, []);
+
   /**
    * Creates or updates a favourite meal from the dedicated Favourite Editor.
    * If `overwriteExistingId` is provided (when renaming onto another favourite and
@@ -905,6 +909,7 @@ export function AppProvider({
    */
   const upsertFavoriteMeal = useCallback(
     async (favorite: FavoriteMeal, overwriteExistingId?: string) => {
+      discardFavoriteDraft(favorite.id);
       return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
         const now = new Date().toISOString();
@@ -944,7 +949,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile],
+    [mutateProfile, discardFavoriteDraft],
   );
 
   const deleteFavoriteMeal = useCallback(
@@ -961,54 +966,58 @@ export function AppProvider({
     [mutateProfile],
   );
 
+  /**
+   * Adds or updates a food of a favourite. A new favourite stays a draft until the editor has
+   * checked its name and stores it with `upsertFavoriteMeal`, so neither nameless nor duplicate
+   * entries reach the favourites list. The food itself is cached either way.
+   */
   const upsertFavoritePortion = useCallback(
-    async (favoriteId: string, portion: FoodPortion, fallbackFavoriteName?: string) => {
+    async (favoriteId: string, portion: FoodPortion) => {
+      const withPortion = (portions: FoodPortion[]) =>
+        portions.some((p) => p.id === portion.id)
+          ? portions.map((p) => (p.id === portion.id ? portion : p))
+          : [...portions, portion];
+      const now = new Date().toISOString();
+      const isStored = sessionRef.current?.profile.favoriteMeals?.some((f) => f.id === favoriteId);
+
+      if (!isStored) {
+        const previousPortion = favoriteDrafts[favoriteId]?.find((p) => p.id === portion.id);
+        setFavoriteDrafts((drafts) => ({
+          ...drafts,
+          [favoriteId]: withPortion(drafts[favoriteId] ?? []),
+        }));
+        return mutateProfile((profile) => ({
+          ...profile,
+          foodCache: updateFoodCache(profile, previousPortion, portion, now),
+        }));
+      }
+
       return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
-        const favIndex = existingFavorites.findIndex((f) => f.id === favoriteId);
-        const now = new Date().toISOString();
-
-        let nextFavorites: FavoriteMeal[];
-        let previousPortion: FoodPortion | undefined;
-        if (favIndex >= 0) {
-          const targetFav = existingFavorites[favIndex];
-          const portionIndex = targetFav.portions.findIndex((p) => p.id === portion.id);
-          previousPortion = targetFav.portions[portionIndex];
-          const nextPortions =
-            portionIndex >= 0
-              ? targetFav.portions.map((p, idx) => (idx === portionIndex ? portion : p))
-              : [...targetFav.portions, portion];
-          const updatedFav: FavoriteMeal = {
-            ...targetFav,
-            portions: nextPortions,
-            updatedAt: now,
-          };
-          nextFavorites = existingFavorites.map((f, idx) => (idx === favIndex ? updatedFav : f));
-        } else {
-          const draftName =
-            draftMealNamesRef.current.get(favoriteId)?.trim() || fallbackFavoriteName?.trim() || '';
-          const newFav: FavoriteMeal = {
-            id: favoriteId,
-            name: draftName,
-            portions: [portion],
-            createdAt: now,
-            updatedAt: now,
-          };
-          nextFavorites = [...existingFavorites, newFav];
-        }
-
+        const previousPortion = existingFavorites
+          .find((f) => f.id === favoriteId)
+          ?.portions.find((p) => p.id === portion.id);
         return {
           ...profile,
           foodCache: updateFoodCache(profile, previousPortion, portion, now),
-          favoriteMeals: nextFavorites,
+          favoriteMeals: existingFavorites.map((f) =>
+            f.id === favoriteId ? { ...f, portions: withPortion(f.portions), updatedAt: now } : f,
+          ),
         };
       });
     },
-    [mutateProfile],
+    [mutateProfile, favoriteDrafts],
   );
 
   const deleteFavoritePortion = useCallback(
     async (favoriteId: string, portionId: string) => {
+      if (favoriteDrafts[favoriteId]) {
+        setFavoriteDrafts((drafts) => ({
+          ...drafts,
+          [favoriteId]: (drafts[favoriteId] ?? []).filter((p) => p.id !== portionId),
+        }));
+        return true;
+      }
       return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
         const now = new Date().toISOString();
@@ -1026,7 +1035,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile],
+    [mutateProfile, favoriteDrafts],
   );
 
   /**
@@ -1095,8 +1104,8 @@ export function AppProvider({
   );
 
   const cachedFoods = useMemo(
-    () => (session?.profile ? getEffectiveFoodCache(session.profile) : []),
-    [session?.profile],
+    () => session?.profile.foodCache ?? [],
+    [session?.profile.foodCache],
   );
 
   const registerBackHandler = useCallback(
@@ -1225,6 +1234,8 @@ export function AppProvider({
       deleteFavoriteMeal,
       upsertFavoritePortion,
       deleteFavoritePortion,
+      favoriteDrafts,
+      discardFavoriteDraft,
       addFavoriteMealToDay,
       getDraftMealName,
       setDraftMealName,
@@ -1268,6 +1279,8 @@ export function AppProvider({
       deleteFavoriteMeal,
       upsertFavoritePortion,
       deleteFavoritePortion,
+      favoriteDrafts,
+      discardFavoriteDraft,
       addFavoriteMealToDay,
       getDraftMealName,
       setDraftMealName,

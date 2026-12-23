@@ -16,6 +16,7 @@ import {
   hashUsername,
   importEncryptionKey,
 } from './crypto';
+import { getEffectiveFoodCache } from './foodCache';
 import type { StorageAdapter } from './storage/StorageAdapter';
 
 export class UsernameTakenError extends Error {
@@ -132,6 +133,7 @@ export class ProfileService {
         ...initialPreferences,
       },
       logs: {},
+      foodCache: [],
       createdAt: now,
       updatedAt: now,
     };
@@ -198,19 +200,7 @@ export class ProfileService {
       record.iterations,
       this.extractableKeys,
     );
-    const profile = await decryptProfileData(record.ciphertext, record.iv, key);
-
-    return {
-      profile,
-      key,
-      envelopeMeta: {
-        id: record.id,
-        usernameSalt: record.usernameSalt,
-        usernameHash: record.usernameHash,
-        keySalt: record.keySalt,
-        iterations: record.iterations,
-      },
-    };
+    return this.unlockRecord(record, key);
   }
 
   /**
@@ -222,9 +212,20 @@ export class ProfileService {
     if (!record) {
       throw new InvalidCredentialsError();
     }
+    return this.unlockRecord(record, key);
+  }
+
+  /**
+   * Decrypts a stored profile and brings its food cache up to date once, so pages never have
+   * to go through the whole history. The result is stored with the next edit.
+   */
+  private async unlockRecord(
+    record: EncryptedProfileRecord,
+    key: CryptoKey,
+  ): Promise<UnlockedSession> {
     const profile = await decryptProfileData(record.ciphertext, record.iv, key);
     return {
-      profile,
+      profile: { ...profile, foodCache: getEffectiveFoodCache(profile) },
       key,
       envelopeMeta: {
         id: record.id,

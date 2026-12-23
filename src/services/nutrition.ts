@@ -2,7 +2,9 @@ import type {
   DailyLog,
   FoodPortion,
   Meal,
+  NutrientKey,
   NutrientProfile,
+  NutrientValues,
   WeightUnit,
 } from '../types/models';
 
@@ -33,26 +35,19 @@ export function getDefaultAmountForUnit(unit: WeightUnit): number {
   return unit === '100g' ? 100 : 1;
 }
 
+export const NUTRIENT_KEYS: readonly NutrientKey[] = ['calories', 'carbs', 'proteins', 'fats'];
+
 /**
- * Converts per-unit nutritional values proportionally when the user switches between
- * weight/volume units (`100g`, `cup`, `tbsp`). Switching to or from `portion` preserves
- * the entered values unchanged because a meal/recipe portion has no universal gram weight.
+ * Multiplies nutrients without rounding, so converting between units can be reversed.
+ * Unknown values stay unknown.
  */
-export function convertNutrientsBetweenUnits(
-  nutrients: NutrientProfile,
-  fromUnit: WeightUnit,
-  toUnit: WeightUnit,
-): NutrientProfile {
-  if (fromUnit === toUnit || fromUnit === 'portion' || toUnit === 'portion') {
-    return { ...nutrients };
+export function scaleNutrients(nutrients: NutrientValues, factor: number): NutrientValues {
+  const scaled: NutrientValues = {};
+  for (const key of NUTRIENT_KEYS) {
+    const value = nutrients[key];
+    if (value !== undefined) scaled[key] = value * factor;
   }
-  const factor = UNIT_GRAM_EQUIVALENTS[toUnit] / UNIT_GRAM_EQUIVALENTS[fromUnit];
-  return {
-    calories: roundNutrient(nutrients.calories * factor),
-    carbs: roundNutrient(nutrients.carbs * factor),
-    proteins: roundNutrient(nutrients.proteins * factor),
-    fats: roundNutrient(nutrients.fats * factor),
-  };
+  return scaled;
 }
 
 /**

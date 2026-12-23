@@ -15,16 +15,24 @@ import {
   type FoodLookupResult,
 } from '../services/foodFinder';
 import {
+  compareWithDatabase,
+  editNutrient,
+  getMissingNutrients,
+  loadDatabaseNutrients,
+  loadNutrientForm,
+  parseDecimalInput,
+  switchNutrientUnit,
+  toNutrientProfile,
+  type DatabaseNutrients,
+  type NutrientForm,
+} from '../services/nutrientForm';
+import {
+  EMPTY_NUTRIENTS,
+  NUTRIENT_KEYS,
   calculatePortionTotals,
-  convertNutrientsBetweenUnits,
   getDefaultAmountForUnit,
 } from '../services/nutrition';
-import type {
-  CachedFoodItem,
-  FoodPortion,
-  NutrientProfile,
-  WeightUnit,
-} from '../types/models';
+import type { CachedFoodItem, FoodPortion, NutrientKey, WeightUnit } from '../types/models';
 import { parseSafeDateKey, toDateKey } from '../utils/dates';
 
 interface PortionLocationState {
@@ -33,11 +41,52 @@ interface PortionLocationState {
 
 const WEIGHT_UNITS: WeightUnit[] = ['100g', 'cup', 'tbsp', 'portion'];
 
-function parseDecimalInput(raw: string): number {
-  const normalized = raw.replace(',', '.');
-  const parsed = Number(normalized);
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return parsed;
+const NUTRIENT_LABELS: Record<NutrientKey, string> = {
+  calories: 'portion.caloriesLabel',
+  carbs: 'portion.carbsLabel',
+  proteins: 'portion.proteinsLabel',
+  fats: 'portion.fatsLabel',
+};
+
+/**
+ * The database product a food is linked to. Kept in one object, so unlinking a food always
+ * removes all of its database data together.
+ */
+interface DatabaseLink {
+  barcode: string;
+  /** Name in the database, if known; `loadedName` stands in for it on older entries */
+  productName?: string;
+  loadedName?: string;
+  brand?: string;
+  servingSize?: string;
+  nutrients: DatabaseNutrients;
+}
+
+function linkFromProduct(product: FoodLookupResult): DatabaseLink {
+  return {
+    barcode: product.barcode,
+    // Products without a name are returned with their barcode as name
+    productName: product.name === product.barcode ? undefined : product.name,
+    brand: product.brand,
+    servingSize: product.servingSize,
+    nutrients: { per100g: product.nutrientsPer100g, perPortion: product.nutrientsPerPortion },
+  };
+}
+
+function linkFromFood(food: FoodPortion | CachedFoodItem): DatabaseLink | undefined {
+  if (!food.barcode) return undefined;
+  return {
+    barcode: food.barcode,
+    productName: food.dbName,
+    loadedName: food.name === food.barcode ? undefined : food.name,
+    brand: food.brand,
+    servingSize: food.servingSize,
+    nutrients: { per100g: food.dbNutrientsPer100g, perPortion: food.dbNutrientsPerPortion },
+  };
+}
+
+function getPreferredUnit(nutrients: DatabaseNutrients): WeightUnit {
+  return nutrients.perPortion ? 'portion' : '100g';
 }
 
 /**
@@ -59,6 +108,9 @@ function formatSearchResultTitle(item: FoodLookupResult): string {
  *   - If Open Food Facts provides Portion/serving data, `Portion` is preselected.
  *   - If Open Food Facts has no Portion/serving data, `100g` is preselected and the
  *     `Portion` button is deactivated functionally and visibly.
+ * - A linked food shows its barcode and brand in a chip that removes the link. Changing both
+ *   the name and the nutrients removes it as well, because it is then a different food.
+ * - Nutrients the database does not know stay empty, are marked, and count as 0.
  * - Changes are ONLY saved when the user presses the **Apply** button at the bottom.
  *   Exiting without Apply discards edits (and creates no meal when entered via `+`).
  * - When editing an existing food item and clearing its name, highlights the name input
@@ -79,6 +131,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
     today,
     cachedFoods,
     favoriteMeals,
+    favoriteDrafts,
     lookupBarcode,
     searchFoods,
     upsertPortion,
@@ -103,50 +156,29 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
 
   const prefill = (location.state as PortionLocationState | null)?.prefill;
   const existingParentPortions = isFavoriteMode
-    ? favoriteMeals.find((f) => f.id === resolvedParentId)?.portions
+    ? (favoriteMeals.find((f) => f.id === resolvedParentId)?.portions ??
+      favoriteDrafts[resolvedParentId])
     : profile?.logs[dateKey]?.meals.find((m) => m.id === resolvedParentId)?.portions;
   const existingPortion = existingParentPortions?.find((p) => p.id === resolvedPortionId);
-
-  // When a fresh barcode lookup includes serving/portion data, preselect `portion` (amount 1)
-  const initialHasPrefillPortion = Boolean(!existingPortion && prefill?.nutrientsPerPortion);
-  const initialUnit: WeightUnit =
-    existingPortion?.unit ?? (initialHasPrefillPortion ? 'portion' : '100g');
-  const initialNutrients: NutrientProfile = existingPortion?.nutrientsPerUnit ??
-    (initialHasPrefillPortion && prefill?.nutrientsPerPortion
-      ? prefill.nutrientsPerPortion
-      : prefill?.nutrientsPer100g) ?? { calories: 0, carbs: 0, proteins: 0, fats: 0 };
 
   const [name, setName] = useState<string>(
     () => existingPortion?.name ?? prefill?.name ?? '',
   );
-  const [barcode, setBarcode] = useState<string | undefined>(
-    () => existingPortion?.barcode ?? prefill?.barcode,
-  );
-  const [brand, setBrand] = useState<string | undefined>(
-    () => existingPortion?.brand ?? prefill?.brand,
-  );
-  const [servingSize, setServingSize] = useState<string | undefined>(
-    () => existingPortion?.servingSize ?? prefill?.servingSize,
-  );
-  const [dbNutrientsPer100g, setDbNutrientsPer100g] = useState<NutrientProfile | undefined>(
-    () => existingPortion?.dbNutrientsPer100g ?? prefill?.nutrientsPer100g,
-  );
-  const [dbNutrientsPerPortion, setDbNutrientsPerPortion] = useState<
-    NutrientProfile | undefined
-  >(() => existingPortion?.dbNutrientsPerPortion ?? prefill?.nutrientsPerPortion);
-
-  const [unit, setUnit] = useState<WeightUnit>(() => initialUnit);
+  const [link, setLink] = useState<DatabaseLink | undefined>(() => {
+    if (existingPortion) return linkFromFood(existingPortion);
+    return prefill ? linkFromProduct(prefill) : undefined;
+  });
+  const [nutrientForm, setNutrientForm] = useState<NutrientForm>(() => {
+    if (existingPortion) return loadNutrientForm(existingPortion, link?.nutrients);
+    if (link) return loadDatabaseNutrients(link.nutrients, getPreferredUnit(link.nutrients));
+    return loadNutrientForm({ unit: '100g', nutrientsPerUnit: EMPTY_NUTRIENTS });
+  });
+  const { unit } = nutrientForm;
   const [amountInput, setAmountInput] = useState<string>(() =>
-    String(existingPortion?.amount ?? getDefaultAmountForUnit(initialUnit)),
+    String(existingPortion?.amount ?? getDefaultAmountForUnit(unit)),
   );
-  const [caloriesInput, setCaloriesInput] = useState<string>(() =>
-    String(initialNutrients.calories),
-  );
-  const [carbsInput, setCarbsInput] = useState<string>(() => String(initialNutrients.carbs));
-  const [proteinsInput, setProteinsInput] = useState<string>(() =>
-    String(initialNutrients.proteins),
-  );
-  const [fatsInput, setFatsInput] = useState<string>(() => String(initialNutrients.fats));
+  /** Name or nutrients were typed since the food was loaded */
+  const [foodEdited, setFoodEdited] = useState(false);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -160,6 +192,8 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<FoodLookupResult[]>([]);
   const searchRequestIdRef = useRef(0);
+  // Identifies the current refresh of a cached food, so late results can be ignored
+  const refreshRequestIdRef = useRef(0);
 
   const nameFieldWrapperRef = useRef<HTMLDivElement | null>(null);
 
@@ -168,12 +202,30 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   // When editing an existing food item and clearing its name, highlight error state visibly
   const showExistingNameError = Boolean(existingPortion) && isNameEmpty;
   const isApplyDisabled = isNameEmpty || refreshingFromDb;
+
+  // A renamed food with different nutrients is no longer the database product. This is derived
+  // while typing, so restoring the old name or values brings the link back.
+  const comparison = link ? compareWithDatabase(nutrientForm, link.nutrients) : undefined;
+  const originalName = link?.productName ?? link?.loadedName;
+  const isRenamed =
+    !isNameEmpty && originalName !== undefined && trimmedName !== originalName.trim();
+  const activeLink = foodEdited && isRenamed && comparison?.changed ? undefined : link;
+  const missingNutrients = getMissingNutrients(nutrientForm);
   // Barcode/DB items without database portion data disable `Portion` functionally & visibly
-  const isPortionDisabled = Boolean(barcode) && !dbNutrientsPerPortion;
+  const isPortionDisabled = Boolean(activeLink) && !activeLink?.nutrients.perPortion;
 
   const suggestions = useMemo(
     () => searchCachedFoods(cachedFoods, name),
     [cachedFoods, name],
+  );
+
+  // Results of lookups still running when the page is left are ignored
+  useEffect(
+    () => () => {
+      searchRequestIdRef.current += 1;
+      refreshRequestIdRef.current += 1;
+    },
+    [],
   );
 
   // Close autocomplete dropdown on outside click
@@ -219,39 +271,25 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
     };
   }, [searchOverlayOpen, handleCloseSearchOverlay]);
 
-  const buildCurrentPortion = useCallback((): FoodPortion => {
-    return {
-      id: resolvedPortionId,
-      name: trimmedName,
-      barcode,
-      brand,
-      unit,
-      amount: parseDecimalInput(amountInput),
-      nutrientsPerUnit: {
-        calories: parseDecimalInput(caloriesInput),
-        carbs: parseDecimalInput(carbsInput),
-        proteins: parseDecimalInput(proteinsInput),
-        fats: parseDecimalInput(fatsInput),
-      },
-      servingSize,
-      dbNutrientsPer100g,
-      dbNutrientsPerPortion,
-    };
-  }, [
-    resolvedPortionId,
-    trimmedName,
-    barcode,
-    brand,
+  const buildCurrentPortion = (): FoodPortion => ({
+    id: resolvedPortionId,
+    name: trimmedName,
     unit,
-    amountInput,
-    caloriesInput,
-    carbsInput,
-    proteinsInput,
-    fatsInput,
-    servingSize,
-    dbNutrientsPer100g,
-    dbNutrientsPerPortion,
-  ]);
+    amount: parseDecimalInput(amountInput),
+    nutrientsPerUnit: toNutrientProfile(nutrientForm.current),
+    missingNutrients: missingNutrients.length > 0 ? missingNutrients : undefined,
+    ...(activeLink
+      ? {
+          barcode: activeLink.barcode,
+          brand: activeLink.brand,
+          servingSize: activeLink.servingSize,
+          dbName: activeLink.productName,
+          hasCustomNutrients: Boolean(comparison?.custom),
+          dbNutrientsPer100g: activeLink.nutrients.per100g,
+          dbNutrientsPerPortion: activeLink.nutrients.perPortion,
+        }
+      : {}),
+  });
 
   // Exiting without pressing Apply discards unsaved changes and navigates back to the parent editor
   const handleBack = useCallback(() => {
@@ -268,33 +306,60 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const currentPortion = buildCurrentPortion();
   const computedTotals = calculatePortionTotals(currentPortion);
 
-  const applyNutrientInputs = (nutrients: NutrientProfile) => {
-    setCaloriesInput(String(nutrients.calories));
-    setCarbsInput(String(nutrients.carbs));
-    setProteinsInput(String(nutrients.proteins));
-    setFatsInput(String(nutrients.fats));
+  /** Stops a running refresh, so it cannot overwrite what the user does meanwhile. */
+  const cancelRefresh = () => {
+    refreshRequestIdRef.current += 1;
+    setRefreshingFromDb(false);
   };
 
-  /**
-   * Populates form fields from a fresh Open Food Facts product (from search or barcode refresh).
-   */
-  const applyDatabaseProduct = (product: FoodLookupResult) => {
-    setName(product.name);
-    setBarcode(product.barcode);
-    setBrand(product.brand);
-    setServingSize(product.servingSize);
-    setDbNutrientsPer100g(product.nutrientsPer100g);
-    setDbNutrientsPerPortion(product.nutrientsPerPortion);
-
-    if (product.nutrientsPerPortion) {
-      setUnit('portion');
-      setAmountInput('1');
-      applyNutrientInputs(product.nutrientsPerPortion);
-    } else {
-      setUnit('100g');
-      setAmountInput('100');
-      applyNutrientInputs(product.nutrientsPer100g);
+  /** Shows another food in the form. The amount is only reset when the unit changes. */
+  const loadFood = (
+    nextName: string,
+    nextLink: DatabaseLink | undefined,
+    nextForm: NutrientForm,
+    keepAmount = false,
+  ) => {
+    setName(nextName);
+    setLink(nextLink);
+    setNutrientForm(nextForm);
+    if (!keepAmount || nextForm.unit !== unit) {
+      setAmountInput(String(getDefaultAmountForUnit(nextForm.unit)));
     }
+    setFoodEdited(false);
+  };
+
+  /** Populates the form from an Open Food Facts product, preselecting `Portion` if available. */
+  const applyDatabaseProduct = (product: FoodLookupResult, nextName = product.name) => {
+    const nextLink = linkFromProduct(product);
+    loadFood(
+      nextName,
+      nextLink,
+      loadDatabaseNutrients(nextLink.nutrients, getPreferredUnit(nextLink.nutrients)),
+    );
+  };
+
+  /** Replaces the user's nutrients with the database values, but keeps name and amount. */
+  const handleUseDatabaseValues = () => {
+    if (!activeLink) return;
+    const { nutrients } = activeLink;
+    const available = unit === 'portion' ? nutrients.perPortion : nutrients.per100g;
+    const nextUnit = available && Object.keys(available).length > 0 ? unit : getPreferredUnit(nutrients);
+    cancelRefresh();
+    loadFood(name, activeLink, loadDatabaseNutrients(nutrients, nextUnit), true);
+    playSound('click');
+  };
+
+  const handleUnlink = () => {
+    cancelRefresh();
+    setRefreshNotice(null);
+    setLink(undefined);
+    playSound('click');
+  };
+
+  const handleNutrientChange = (key: NutrientKey, value: string) => {
+    cancelRefresh();
+    setFoodEdited(true);
+    setNutrientForm(editNutrient(nutrientForm, key, value, link?.nutrients));
   };
 
   /**
@@ -352,6 +417,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const handleSelectSearchResult = async (product: FoodLookupResult) => {
     if (selectingBarcode) return;
 
+    cancelRefresh();
     if (product.nutrientsLoaded !== false) {
       applyDatabaseProduct(product);
       setSearchOverlayOpen(false);
@@ -369,7 +435,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
       if (searchRequestIdRef.current !== requestId) return;
       applyDatabaseProduct({
         ...detailed,
-        name: detailed.name || product.name,
+        name: detailed.name === detailed.barcode ? product.name : detailed.name,
         brand: detailed.brand ?? product.brand,
       });
       setSearchOverlayOpen(false);
@@ -395,87 +461,61 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
 
   /**
    * Populates the form when a cached food item is chosen from the substring dropdown:
-   * - Barcode-cached items re-query Open Food Facts for up-to-date nutrients first,
-   *   preselecting `Portion` if portion data is returned (or `100g` with `Portion`
-   *   deactivated when unavailable), and falling back to cached values if offline.
-   * - Manual-cached items fill the last saved unit and nutrient values directly.
+   * - The cached values are filled in at once.
+   * - Barcode-cached items are then refreshed from Open Food Facts. The refresh keeps a name
+   *   the user gave the food, and nutrients the user changed. If it fails, the cached values
+   *   simply stay.
    */
   const handleSelectCachedFood = async (item: CachedFoodItem) => {
+    cancelRefresh();
     setSuggestionsOpen(false);
     setRefreshNotice(null);
 
-    if (item.source === 'barcode' && item.barcode) {
-      setName(item.name);
-      setBarcode(item.barcode);
-      setBrand(item.brand);
-      setRefreshingFromDb(true);
-
-      try {
-        const fresh = await lookupBarcode(item.barcode);
-        applyDatabaseProduct(fresh);
-        playSound('scan');
-      } catch {
-        // Offline / lookup failed -> use locally cached values so tracking stays uninterrupted
-        const fallbackHasPortion = Boolean(item.dbNutrientsPerPortion);
-        const fallbackUnit: WeightUnit =
-          item.unit === 'portion' && !fallbackHasPortion ? '100g' : item.unit;
-
-        setName(item.name);
-        setBarcode(item.barcode);
-        setBrand(item.brand);
-        setServingSize(item.servingSize);
-        setDbNutrientsPer100g(item.dbNutrientsPer100g);
-        setDbNutrientsPerPortion(item.dbNutrientsPerPortion);
-        setUnit(fallbackUnit);
-        setAmountInput(String(getDefaultAmountForUnit(fallbackUnit)));
-        applyNutrientInputs(item.nutrientsPerUnit);
-        setRefreshNotice(t('portion.offlineFallbackNotice'));
-        playSound('click');
-      } finally {
-        setRefreshingFromDb(false);
-      }
+    const cachedLink = linkFromFood(item);
+    const cachedForm = loadNutrientForm(item, cachedLink?.nutrients);
+    loadFood(item.name, cachedLink, cachedForm);
+    if (!cachedLink) {
+      playSound('click');
       return;
     }
 
-    // Manual cached food -> fill exact values inputted the last time
-    setName(item.name);
-    setBarcode(undefined);
-    setBrand(undefined);
-    setServingSize(undefined);
-    setDbNutrientsPer100g(undefined);
-    setDbNutrientsPerPortion(undefined);
-    setUnit(item.unit);
-    setAmountInput(String(getDefaultAmountForUnit(item.unit)));
-    applyNutrientInputs(item.nutrientsPerUnit);
-    playSound('click');
+    const requestId = ++refreshRequestIdRef.current;
+    setRefreshingFromDb(true);
+    try {
+      const fresh = await lookupBarcode(cachedLink.barcode);
+      if (refreshRequestIdRef.current !== requestId) return;
+
+      const freshLink = linkFromProduct(fresh);
+      const hasOriginalName = item.dbName !== undefined && item.name === item.dbName;
+      const nextName = hasOriginalName ? (freshLink.productName ?? item.name) : item.name;
+      if (compareWithDatabase(cachedForm, cachedLink.nutrients).custom) {
+        const customForm = loadNutrientForm(
+          { ...item, hasCustomNutrients: true },
+          freshLink.nutrients,
+        );
+        loadFood(nextName, freshLink, customForm);
+      } else {
+        applyDatabaseProduct(fresh, nextName);
+      }
+      playSound('scan');
+    } catch {
+      if (refreshRequestIdRef.current !== requestId) return;
+      setRefreshNotice(t('portion.offlineFallbackNotice'));
+      playSound('click');
+    } finally {
+      if (refreshRequestIdRef.current === requestId) setRefreshingFromDb(false);
+    }
   };
 
   const handleUnitChange = (nextUnit: WeightUnit) => {
     if (nextUnit === unit) return;
     if (nextUnit === 'portion' && isPortionDisabled) return;
 
-    let nextNutrients: NutrientProfile;
-    if (nextUnit === 'portion' && dbNutrientsPerPortion) {
-      nextNutrients = { ...dbNutrientsPerPortion };
-    } else if (unit === 'portion' && dbNutrientsPer100g) {
-      // Switching away from database Portion -> derive from exact database per-100g baseline
-      nextNutrients = convertNutrientsBetweenUnits(dbNutrientsPer100g, '100g', nextUnit);
-    } else {
-      nextNutrients = convertNutrientsBetweenUnits(
-        {
-          calories: parseDecimalInput(caloriesInput),
-          carbs: parseDecimalInput(carbsInput),
-          proteins: parseDecimalInput(proteinsInput),
-          fats: parseDecimalInput(fatsInput),
-        },
-        unit,
-        nextUnit,
-      );
-    }
-
-    setUnit(nextUnit);
+    cancelRefresh();
+    // From here on the values follow the rules of an unlinked food, so the link cannot return
+    if (!activeLink) setLink(undefined);
+    setNutrientForm(switchNutrientUnit(nutrientForm, nextUnit, activeLink?.nutrients));
     setAmountInput(String(getDefaultAmountForUnit(nextUnit)));
-    applyNutrientInputs(nextNutrients);
     playSound('click');
   };
 
@@ -484,11 +524,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const handleApply = async () => {
     if (isApplyDisabled) return;
     const saving = isFavoriteMode
-      ? upsertFavoritePortion(
-          resolvedParentId,
-          buildCurrentPortion(),
-          getDraftMealName(resolvedParentId),
-        )
+      ? upsertFavoritePortion(resolvedParentId, buildCurrentPortion())
       : upsertPortion(
           dateKey,
           resolvedParentId,
@@ -562,7 +598,9 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
                   if (e.key === 'Escape') setSuggestionsOpen(false);
                 }}
                 onChange={(e) => {
+                  cancelRefresh();
                   setRefreshNotice(null);
+                  setFoodEdited(true);
                   setName(e.target.value);
                   setSuggestionsOpen(e.target.value.trim().length > 0);
                 }}
@@ -624,7 +662,10 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
                         </p>
                       </div>
                       <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-                        {Math.round(item.nutrientsPerUnit.calories)} {t('common.kcal')} /{' '}
+                        {item.missingNutrients?.includes('calories')
+                          ? '–'
+                          : Math.round(item.nutrientsPerUnit.calories)}{' '}
+                        {t('common.kcal')} /{' '}
                         {t(`portion.units.${item.unit}`)}
                       </span>
                     </button>
@@ -645,20 +686,33 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
             <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{refreshNotice}</p>
           )}
 
-          {(barcode || servingSize) && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              {barcode && (
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono dark:bg-slate-800">
-                  {t('portion.barcodeBadge', { barcode })}
+          {activeLink && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <span
+                data-testid="database-link"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 pl-2.5 dark:border-slate-700 dark:bg-slate-800"
+              >
+                <ScanBarcode className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="min-w-0 truncate py-1.5">
+                  {t('portion.barcodeBadge', { barcode: activeLink.barcode })}
+                  {activeLink.brand && ` · ${activeLink.brand}`}
                 </span>
-              )}
-              {brand && <span>{brand}</span>}
-              {servingSize && (
+                <button
+                  type="button"
+                  onClick={handleUnlink}
+                  aria-label={t('portion.unlinkProduct')}
+                  title={t('portion.unlinkProduct')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-r-lg text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </span>
+              {activeLink.servingSize && !isPortionDisabled && (
                 <span
                   data-testid="serving-size-badge"
                   className="rounded-md bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
                 >
-                  {t('portion.servingSizeBadge', { size: servingSize })}
+                  {t('portion.servingSizeBadge', { size: activeLink.servingSize })}
                 </span>
               )}
             </div>
@@ -715,7 +769,10 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
               min="0"
               step={unit === '100g' ? '1' : '0.25'}
               value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
+              onChange={(e) => {
+                cancelRefresh();
+                setAmountInput(e.target.value);
+              }}
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
@@ -728,78 +785,59 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
           </h2>
 
           <div className="mt-3.5 grid grid-cols-2 gap-3.5">
-            <div>
-              <label
-                htmlFor="portion-calories"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-              >
-                {t('portion.caloriesLabel')}
-              </label>
-              <input
-                id="portion-calories"
-                type="number"
-                min="0"
-                step="0.1"
-                value={caloriesInput}
-                onChange={(e) => setCaloriesInput(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="portion-carbs"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-              >
-                {t('portion.carbsLabel')}
-              </label>
-              <input
-                id="portion-carbs"
-                type="number"
-                min="0"
-                step="0.1"
-                value={carbsInput}
-                onChange={(e) => setCarbsInput(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="portion-proteins"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-              >
-                {t('portion.proteinsLabel')}
-              </label>
-              <input
-                id="portion-proteins"
-                type="number"
-                min="0"
-                step="0.1"
-                value={proteinsInput}
-                onChange={(e) => setProteinsInput(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="portion-fats"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-              >
-                {t('portion.fatsLabel')}
-              </label>
-              <input
-                id="portion-fats"
-                type="number"
-                min="0"
-                step="0.1"
-                value={fatsInput}
-                onChange={(e) => setFatsInput(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
+            {NUTRIENT_KEYS.map((key) => {
+              const isMissing = missingNutrients.includes(key);
+              return (
+                <div key={key}>
+                  <label
+                    htmlFor={`portion-${key}`}
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    {t(NUTRIENT_LABELS[key])}
+                  </label>
+                  <input
+                    id={`portion-${key}`}
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={nutrientForm.text[key]}
+                    onChange={(e) => handleNutrientChange(key, e.target.value)}
+                    placeholder={isMissing ? t('portion.missingPlaceholder') : undefined}
+                    aria-describedby={isMissing ? 'missing-nutrients-notice' : undefined}
+                    className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:text-slate-100 ${
+                      isMissing
+                        ? 'border-amber-400 bg-amber-50 placeholder:text-amber-700 dark:border-amber-600 dark:bg-amber-950/40 dark:placeholder:text-amber-300'
+                        : 'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-950'
+                    }`}
+                  />
+                </div>
+              );
+            })}
           </div>
+
+          {/* Notices sit below the inputs, so they never move the field being typed in */}
+          {missingNutrients.length > 0 && (
+            <p
+              id="missing-nutrients-notice"
+              role="status"
+              className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              {t('portion.missingNotice')}
+            </p>
+          )}
+
+          {activeLink && comparison?.changed && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+              <span>{t('portion.customNutrientsNotice')}</span>
+              <button
+                type="button"
+                onClick={handleUseDatabaseValues}
+                className="py-1.5 font-semibold text-emerald-700 transition hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100"
+              >
+                {t('portion.useDatabaseValues')}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Computed totals preview */}
@@ -910,7 +948,9 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
                     >
                       {searchResults.map((result) => {
                         const isSelectingThis = selectingBarcode === result.barcode;
-                        const showCaloriesPreview = result.nutrientsLoaded !== false;
+                        const calories = result.nutrientsPer100g.calories;
+                        const showCaloriesPreview =
+                          result.nutrientsLoaded !== false && calories !== undefined;
                         return (
                           <li key={result.barcode}>
                             <button
@@ -930,7 +970,7 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
                                       : ''}
                                     {result.servingSize && showCaloriesPreview ? ' · ' : ''}
                                     {showCaloriesPreview
-                                      ? `${Math.round(result.nutrientsPer100g.calories)} ${t('common.kcal')} / 100 g`
+                                      ? `${Math.round(calories)} ${t('common.kcal')} / 100 g`
                                       : ''}
                                   </p>
                                 )}

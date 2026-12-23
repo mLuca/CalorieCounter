@@ -61,8 +61,8 @@ const en = {
     biometricSetupSkip: 'Not now',
     biometricEnrollTitle: 'Set up biometric login',
     biometricEnrollSubtitle: 'Confirm biometrics for {{username}}',
-    profilesStored: '{{count}} encrypted profile on this device',
-    profilesStored_plural: '{{count}} encrypted profiles on this device',
+    profilesStored_one: '{{count}} encrypted profile on this device',
+    profilesStored_other: '{{count}} encrypted profiles on this device',
     encryptionNote: 'All profile data, preferences, and meal history are stored encrypted locally with AES-256-GCM.',
     errors: {
       usernameTooShort: 'Username must be at least 2 characters long.',
@@ -94,8 +94,8 @@ const en = {
     noMealsYet: 'No meals logged for this day yet.',
     deleteMealTitle: 'Delete meal?',
     deleteMealMessage: 'Are you sure you want to permanently remove "{{name}}" from this day?',
-    portionsCount: '{{count}} item',
-    portionsCount_plural: '{{count}} items',
+    portionsCount_one: '{{count}} item',
+    portionsCount_other: '{{count}} items',
     deleteMealAria: 'Delete meal {{name}}',
   },
   meal: {
@@ -153,6 +153,11 @@ const en = {
     searchErrorUnexpected: 'Unexpected error during database search. Please try again.',
     applyButton: 'Apply',
     barcodeBadge: 'Barcode: {{barcode}}',
+    unlinkProduct: 'Unlink from database product',
+    missingPlaceholder: 'missing',
+    missingNotice: 'Some nutrients are unknown. Empty fields count as 0.',
+    customNutrientsNotice: 'Your nutrients differ from the database.',
+    useDatabaseValues: 'Use database values',
     servingSizeBadge: 'Portion: {{size}}',
     unitLabel: 'Unit of weight',
     units: {
@@ -212,6 +217,9 @@ const en = {
     deleteTitle: 'Delete favourite?',
     deleteMessage: 'Are you sure you want to permanently delete the favourite "{{name}}"?',
     deleteAria: 'Delete favourite {{name}}',
+    discardDraft: 'Discard draft',
+    discardDraftTitle: 'Discard draft?',
+    discardDraftMessage: 'This favourite has not been saved yet. Are you sure you want to discard it?',
     importedBadgeAria: 'Added from favourite (unmodified)',
   },
   calendar: {

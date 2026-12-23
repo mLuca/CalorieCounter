@@ -384,4 +384,62 @@ describe('Open Food Facts food-finder service', () => {
     expect(results[0].brand).toBe('Müller & Söhne');
     expect(results[0].servingSize).toBe('1 Portion ("40 g")');
   });
+
+  describe('incomplete nutrition data', () => {
+    async function lookup(product: Record<string, unknown>) {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 1, product: { product_name: 'Test', ...product } }),
+      });
+      return lookupFoodByBarcode('4008400404127', fetchMock as unknown as typeof fetch);
+    }
+
+    it('never reports values entered per serving as values per 100 g', async () => {
+      const result = await lookup({
+        serving_size: '1 bar',
+        nutriments: {
+          'energy-kcal': 180,
+          'energy-kcal_value': 180,
+          carbohydrates: 18,
+          proteins: 13.5,
+          fat: 5.4,
+          'energy-kcal_serving': 180,
+          carbohydrates_serving: 18,
+        },
+      });
+      expect(result.nutrientsPer100g).toEqual({});
+      expect(result.nutrientsPerPortion).toEqual({ calories: 180, carbs: 18 });
+    });
+
+    it('converts each nutrient separately when the serving weight is known', async () => {
+      const result = await lookup({
+        serving_quantity: '45',
+        nutriments: { 'energy-kj_serving': 753.12, carbohydrates_100g: 40, fat_serving: 5.4 },
+      });
+      expect(result.nutrientsPer100g).toEqual({ calories: 400, carbs: 40, fats: 12 });
+      expect(result.nutrientsPerPortion).toEqual({ calories: 180, carbs: 18, fats: 5.4 });
+    });
+
+    it('keeps small converted values instead of rounding them to 0', async () => {
+      const result = await lookup({
+        serving_quantity: 15,
+        nutriments: { 'energy-kcal_100g': 20, fat_100g: 0.3 },
+      });
+      expect(result.nutrientsPerPortion).toEqual({ calories: 3, fats: 0.05 });
+    });
+
+    it('leaves out missing and negative values, but keeps a real 0', async () => {
+      const result = await lookup({
+        nutriments: { 'energy-kcal_100g': 0, carbohydrates_100g: -1, fat_100g: '0' },
+      });
+      expect(result.nutrientsPer100g).toEqual({ calories: 0, fats: 0 });
+    });
+
+    it('offers no portion for a product without any nutrients', async () => {
+      const result = await lookup({ serving_size: '1,5L', serving_quantity: 1500, nutriments: {} });
+      expect(result.nutrientsPer100g).toEqual({});
+      expect(result.nutrientsPerPortion).toBeUndefined();
+    });
+  });
 });

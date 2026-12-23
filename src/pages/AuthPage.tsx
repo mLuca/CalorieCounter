@@ -16,6 +16,9 @@ import { InvalidCredentialsError } from '../services/crypto';
 import { UsernameTakenError, ValidationError } from '../services/profileService';
 import { toDateKey } from '../utils/dates';
 
+/** Looking up a user hashes the name against every profile, so wait for a pause in typing */
+const BIOMETRIC_LOOKUP_DELAY_MS = 400;
+
 export interface AuthPageProps {
   /** When true, user is already signed in and explicitly chose "Switch User" */
   switchMode?: boolean;
@@ -69,6 +72,9 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
 
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const autoBiometricAttemptedRef = useRef(false);
+  // The startup check below covers the prefilled name; other names are looked up once typed
+  const [usernameEdited, setUsernameEdited] = useState(false);
+  const usernameEditedRef = useRef(false);
 
   const activeMode = isFirstRun ? 'create' : mode;
   const activeLang = profile?.preferences.language ?? preAuthLanguage;
@@ -89,10 +95,18 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
 
   // Keep prefilled username synced if lastUsername becomes available after initialization
   useEffect(() => {
-    if (shouldPrefill && !username && lastUsername) {
+    if (shouldPrefill && !usernameEdited && !username && lastUsername) {
       setUsername(lastUsername);
     }
-  }, [shouldPrefill, username, lastUsername]);
+  }, [shouldPrefill, usernameEdited, username, lastUsername]);
+
+  const handleUsernameChange = (value: string) => {
+    setUsername(value);
+    setUsernameEdited(true);
+    usernameEditedRef.current = true;
+    // Never offer the previous user's biometric unlock under a different name
+    setEnrolledProfileId(null);
+  };
 
   /**
    * Startup login orchestration:
@@ -113,7 +127,8 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
       if (!targetUsername) return;
 
       const profileId = await hasBiometricEnrollmentForUsername(targetUsername);
-      if (cancelled) return;
+      // Do not interrupt someone who has started typing another name
+      if (cancelled || usernameEditedRef.current) return;
       setEnrolledProfileId(profileId);
 
       if (profileId && shouldAutoPromptBiometric && !autoBiometricAttemptedRef.current) {
@@ -164,18 +179,26 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
       return;
     }
 
+    if (!usernameEdited || !username.trim()) return;
+
     let cancelled = false;
-    void (async () => {
+    const timer = setTimeout(async () => {
       const id = await hasBiometricEnrollmentForUsername(username);
-      if (!cancelled) {
-        setEnrolledProfileId(id);
-      }
-    })();
+      if (!cancelled) setEnrolledProfileId(id);
+    }, BIOMETRIC_LOOKUP_DELAY_MS);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [isAndroidApp, biometricAvailable, activeMode, username, hasBiometricEnrollmentForUsername]);
+  }, [
+    isAndroidApp,
+    biometricAvailable,
+    activeMode,
+    username,
+    usernameEdited,
+    hasBiometricEnrollmentForUsername,
+  ]);
 
   const handleManualBiometricUnlock = async () => {
     if (!enrolledProfileId || biometricPending) return;
@@ -335,6 +358,11 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
                   onClick={() => {
                     setMode('login');
                     setError(null);
+                    // Coming back without a typed name offers the last user again
+                    if (activeMode !== 'login' && !username.trim()) {
+                      setUsernameEdited(false);
+                      usernameEditedRef.current = false;
+                    }
                   }}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-medium transition ${
                     activeMode === 'login'
@@ -350,7 +378,7 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
                   onClick={() => {
                     setMode('create');
                     setError(null);
-                    setUsername('');
+                    handleUsernameChange('');
                     setPassword('');
                     setConfirmPassword('');
                   }}
@@ -380,7 +408,7 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
                   autoComplete="username"
                   required
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => handleUsernameChange(e.target.value)}
                   placeholder={t('auth.usernamePlaceholder')}
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />

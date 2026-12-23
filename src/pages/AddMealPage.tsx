@@ -15,6 +15,7 @@ import {
   FoodLookupTimeoutError,
   FoodNotFoundError,
 } from '../services/foodFinder';
+import { resolveAutoMealName } from '../services/mealNaming';
 import { calculateMealTotals, calculatePortionTotals } from '../services/nutrition';
 import type { FavoriteMeal, FoodPortion, Meal } from '../types/models';
 import { parseSafeDateKey, toDateKey } from '../utils/dates';
@@ -49,6 +50,8 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
     upsertFavoriteMeal,
     deleteFavoriteMeal,
     deleteFavoritePortion,
+    favoriteDrafts,
+    discardFavoriteDraft,
     getDraftMealName,
     setDraftMealName,
     clearDraftMealName,
@@ -121,7 +124,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
   }, [isFavoriteMode, existingFavorite, existingMeal, resolvedEntityId, getDraftMealName]);
 
   const portions = isFavoriteMode
-    ? (existingFavorite?.portions ?? [])
+    ? (existingFavorite?.portions ?? favoriteDrafts[resolvedEntityId] ?? [])
     : (existingMeal?.portions ?? []);
   const totals =
     portions.length > 0
@@ -159,6 +162,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       const shouldSave = Boolean(existingFavorite || portions.length > 0 || trimmedName.length > 0);
       if (!shouldSave) {
         clearDraftMealName(resolvedEntityId);
+        discardFavoriteDraft(resolvedEntityId);
         navigate(returnPath);
         return;
       }
@@ -219,16 +223,9 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       navigate(returnPath);
     } else {
       const now = new Date().toISOString();
-      const existingIndex = existingMeal
-        ? existingMeals.findIndex((m) => m.id === existingMeal.id)
-        : -1;
-      const mealNumber = existingIndex >= 0 ? existingIndex + 1 : existingMeals.length + 1;
-
       const isAutoNamed = trimmedName.length === 0;
       const resolvedName = isAutoNamed
-        ? portions.length === 1 && portions[0].name.trim()
-          ? portions[0].name.trim()
-          : t('meal.defaultName', { index: mealNumber })
+        ? resolveAutoMealName(resolvedEntityId, portions, existingMeals)
         : trimmedName;
 
       // Preserve the unmodified-favourite badge only if the user did not change the name
@@ -283,6 +280,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
     setDeleteFavoriteDialogOpen(false);
     const saving = existingFavorite ? deleteFavoriteMeal(existingFavorite.id) : true;
     clearDraftMealName(resolvedEntityId);
+    discardFavoriteDraft(resolvedEntityId);
     navigate(returnPath);
     playSound((await saving) ? 'delete' : 'error');
   };
@@ -378,11 +376,15 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
           >
             <Star className="h-4 w-4" />
           </button>
-        ) : existingFavorite ? (
+        ) : existingFavorite || portions.length > 0 ? (
           <button
             type="button"
             onClick={() => setDeleteFavoriteDialogOpen(true)}
-            aria-label={t('favorites.deleteAria', { name: existingFavorite.name })}
+            aria-label={
+              existingFavorite
+                ? t('favorites.deleteAria', { name: existingFavorite.name })
+                : t('favorites.discardDraft')
+            }
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
           >
             <Trash2 className="h-4 w-4" />
@@ -645,8 +647,13 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
 
           <ConfirmDialog
             open={deleteFavoriteDialogOpen}
-            title={t('favorites.deleteTitle')}
-            message={t('favorites.deleteMessage', { name: existingFavorite?.name ?? '' })}
+            title={existingFavorite ? t('favorites.deleteTitle') : t('favorites.discardDraftTitle')}
+            message={
+              existingFavorite
+                ? t('favorites.deleteMessage', { name: existingFavorite.name })
+                : t('favorites.discardDraftMessage')
+            }
+            confirmLabel={existingFavorite ? undefined : t('favorites.discardDraft')}
             onConfirm={() => void handleConfirmDeleteFavorite()}
             onCancel={() => setDeleteFavoriteDialogOpen(false)}
           />

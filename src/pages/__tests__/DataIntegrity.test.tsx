@@ -252,3 +252,96 @@ describe('date rollover', () => {
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent(viewedDay ?? '');
   });
 });
+
+describe('new favourites', () => {
+  const editor = '/favorites/fav?date=2026-11-29';
+
+  async function addFood(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(await screen.findByRole('button', { name: 'Manuell hinzufügen' }));
+    await user.type(await screen.findByLabelText('Lebensmittelname'), name);
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
+    await screen.findByRole('button', { name: `Lebensmittel ${name} löschen` });
+  }
+
+  it('stay a draft until they have a name, and are then stored completely', async () => {
+    const user = userEvent.setup();
+    const { readStored } = await mountSeeded({ path: editor });
+    await addFood(user, 'Oats');
+    await addFood(user, 'Milk');
+    await addFood(user, 'Salt');
+    await user.click(screen.getByRole('button', { name: 'Lebensmittel Salt löschen' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Löschen' }));
+    await waitFor(() => expect(screen.queryByText('Salt')).not.toBeInTheDocument());
+
+    // Editing a food of the draft
+    await user.click(screen.getByText('Oats'));
+    const calories = await screen.findByLabelText('Kalorien (kcal)');
+    await user.clear(calories);
+    await user.type(calories, '370');
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }));
+    await waitFor(async () => expect(await cachedCalories(readStored, 'Oats')).toBe(370));
+    expect((await readStored()).favoriteMeals ?? []).toEqual([]);
+
+    await user.type(await screen.findByLabelText('Name des Favoriten'), 'Porridge');
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    expect(await screen.findByText('Porridge')).toBeInTheDocument();
+    await waitFor(async () => {
+      const [stored] = (await readStored()).favoriteMeals ?? [];
+      expect(stored.portions.map((p) => p.name)).toEqual(['Oats', 'Milk']);
+    });
+  });
+
+  it('are not stored under a name in use before the conflict is resolved', async () => {
+    const user = userEvent.setup();
+    const now = '2026-11-20T00:00:00.000Z';
+    const { readStored } = await mountSeeded({
+      profile: {
+        favoriteMeals: [
+          {
+            id: 'old',
+            name: 'Porridge',
+            portions: [makePortion('p1', 'Oats', 370)],
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      },
+      path: editor,
+    });
+    await user.type(await screen.findByLabelText('Name des Favoriten'), 'Porridge');
+    await addFood(user, 'Milk');
+    await waitFor(async () => expect(await cachedCalories(readStored, 'Milk')).toBeDefined());
+    expect((await readStored()).favoriteMeals).toHaveLength(1);
+    expect(screen.getByLabelText('Name des Favoriten')).toHaveValue('Porridge');
+
+    // A free name stores the favourite, next to the existing one
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Abbrechen' }),
+    );
+    expect((await readStored()).favoriteMeals).toHaveLength(1);
+    await user.type(screen.getByLabelText('Name des Favoriten'), ' 2');
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    await waitFor(async () =>
+      expect((await readStored()).favoriteMeals?.map((f) => [f.name, f.portions.length])).toEqual([
+        ['Porridge', 1],
+        ['Porridge 2', 1],
+      ]),
+    );
+  });
+
+  it('can be discarded without a name', async () => {
+    const user = userEvent.setup();
+    const { readStored } = await mountSeeded({ path: editor });
+    await addFood(user, 'Oats');
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Bitte gib einen Namen');
+
+    await user.click(screen.getByRole('button', { name: 'Entwurf verwerfen' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Entwurf verwerfen' }),
+    );
+    expect(await screen.findByText('Noch keine Favoriten gespeichert')).toBeInTheDocument();
+    expect((await readStored()).favoriteMeals ?? []).toEqual([]);
+  });
+});
