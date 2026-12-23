@@ -27,16 +27,36 @@ const FAST_ITERATIONS = 1_000;
 /** In-memory storage whose writes can be counted, delayed or made to fail. */
 export class ControllableStorage extends MemoryStorageAdapter {
   failWrites = false;
+  failReads = false;
   writeDelayMs = 0;
   writeCount = 0;
 
-  async saveProfile(record: EncryptedProfileRecord): Promise<void> {
+  async getProfile(id: string): Promise<EncryptedProfileRecord | null> {
+    if (this.failReads) throw new Error('UnknownError');
+    return super.getProfile(id);
+  }
+
+  private async beforeWrite(): Promise<void> {
     this.writeCount += 1;
     if (this.writeDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, this.writeDelayMs));
     }
     if (this.failWrites) throw new Error('QuotaExceededError');
+  }
+
+  async saveProfile(record: EncryptedProfileRecord): Promise<void> {
+    await this.beforeWrite();
     return super.saveProfile(record);
+  }
+
+  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
+    await this.beforeWrite();
+    return super.updateProfile(record, expectedKeySalt);
+  }
+
+  async deleteProfile(id: string): Promise<void> {
+    await this.beforeWrite();
+    return super.deleteProfile(id);
   }
 }
 
@@ -73,6 +93,8 @@ export function makeCachedFood(name: string, calories: number): CachedFoodItem {
 }
 
 export interface MountSeededOptions {
+  /** Called right before the app starts, e.g. to make its first reads fail */
+  beforeMount?: (storage: ControllableStorage) => void;
   profile?: Partial<UserProfileData>;
   path?: string;
   /** Pass `null` to follow the system clock */
@@ -86,19 +108,22 @@ export async function mountSeeded({
   path = `/day/${TODAY_KEY}`,
   today = TODAY,
   props = {},
+  beforeMount,
 }: MountSeededOptions = {}) {
   const storage = new ControllableStorage();
   const service = new ProfileService(storage, FAST_ITERATIONS);
   const created = await service.createProfile(USERNAME, PASSWORD);
   const session = await service.saveSession(created, { ...created.profile, ...profile });
+  const devicePrefs = new MemoryDevicePrefsStorage();
   const rememberedSession = new MemoryRememberedSessionStorage();
   await rememberedSession.save({ profileId: session.profile.id, key: session.key });
   storage.writeCount = 0;
+  beforeMount?.(storage);
 
   const view = render(
     <AppProvider
       storageAdapter={storage}
-      devicePrefsStorage={new MemoryDevicePrefsStorage()}
+      devicePrefsStorage={devicePrefs}
       rememberedSessionStorage={rememberedSession}
       pbkdf2Iterations={FAST_ITERATIONS}
       todayOverride={today ?? undefined}
@@ -113,5 +138,13 @@ export async function mountSeeded({
   /** Decrypts what is actually stored, independent of the app's in-memory state */
   const readStored = async () => (await service.authenticate(USERNAME, PASSWORD)).profile;
 
-  return { ...view, storage, service, readStored };
+  return {
+    ...view,
+    storage,
+    service,
+    readStored,
+    devicePrefs,
+    rememberedSession,
+    profileId: session.profile.id,
+  };
 }

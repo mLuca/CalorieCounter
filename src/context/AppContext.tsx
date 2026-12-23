@@ -26,7 +26,7 @@ import {
   cloneFavoriteToMeal,
   clonePortions,
 } from '../services/favoriteMeals';
-import { generateId } from '../services/crypto';
+import { InvalidCredentialsError, generateId } from '../services/crypto';
 import { upsertFoodCacheFromPortion } from '../services/foodCache';
 import { resolveAutoMealName } from '../services/mealNaming';
 import {
@@ -40,6 +40,7 @@ import {
 } from '../services/biometricService';
 import { ExitBackToast } from '../components/ExitBackToast';
 import { SaveErrorBanner } from '../components/SaveErrorBanner';
+import { StaleSessionDialog } from '../components/StaleSessionDialog';
 import { UnsavedChangesDialog, type LeaveReason } from '../components/UnsavedChangesDialog';
 import { useLatestRef } from '../hooks/useLatestRef';
 import { useToday } from '../hooks/useToday';
@@ -250,6 +251,7 @@ export function AppProvider({
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [exitToastFading, setExitToastFading] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [sessionStale, setSessionStale] = useState(false);
   const [favoriteDrafts, setFavoriteDrafts] = useState<Record<string, FoodPortion[]>>({});
   const [leavePrompt, setLeavePrompt] = useState<{
     reason: LeaveReason;
@@ -267,7 +269,12 @@ export function AppProvider({
   const today = useToday(appNavigationService, todayOverride);
 
   const saveQueue = useMemo(
-    () => new SaveQueue((s) => profileService.saveSession(s, s.profile), setSaveFailed),
+    () =>
+      new SaveQueue(
+        (s) => profileService.saveSession(s, s.profile),
+        setSaveFailed,
+        () => setSessionStale(true),
+      ),
     [profileService],
   );
 
@@ -309,8 +316,9 @@ export function AppProvider({
                 devicePrefs.setLastUsername(restored.profile.username);
                 setLastUsername(restored.profile.username);
               }
-            } catch {
-              await rememberedStorage.clear();
+            } catch (error) {
+              // Only forget a key that no longer fits, not one that could not be tried
+              if (error instanceof InvalidCredentialsError) await rememberedStorage.clear();
             }
           }
         }
@@ -430,6 +438,7 @@ export function AppProvider({
       saveQueue.discard();
       sessionRef.current = next;
       setSession(next);
+      setSessionStale(false);
       draftMealNamesRef.current.clear();
       setFavoriteDrafts({});
     },
@@ -529,6 +538,19 @@ export function AppProvider({
     return true;
   }, [prepareToLeaveSession, replaceSession, rememberedStorage]);
 
+  /**
+   * Leaves a session whose stored profile was changed or deleted elsewhere. The remembered key
+   * is kept: it is shared by all tabs and may already belong to the changed profile.
+   */
+  const leaveStaleSession = useCallback(async () => {
+    replaceSession(null);
+    setPendingBiometricSetup(false);
+    setBiometricEnabledForCurrentUser(false);
+    setShouldAutoPromptBiometric(false);
+    setLastUsername(devicePrefs.getLastUsername());
+    await refreshProfileCount();
+  }, [replaceSession, devicePrefs, refreshProfileCount]);
+
   const enableBiometricsForCurrentUser = useCallback(async (): Promise<BiometricEnrollResult> => {
     const active = sessionRef.current;
     if (!active || !isAndroidApp || !biometricAvailable) {
@@ -612,9 +634,9 @@ export function AppProvider({
         devicePrefs.setLastUsername(authenticated.profile.username);
         setLastUsername(authenticated.profile.username);
         return { success: true, cancelled: false };
-      } catch {
-        // Stored key no longer decrypts this profile; clear stale enrollment
-        await biometricService.unenroll(profileId);
+      } catch (error) {
+        // Remove the enrollment if its key no longer fits, but keep it after a storage error
+        if (error instanceof InvalidCredentialsError) await biometricService.unenroll(profileId);
         return { success: false, cancelled: false };
       }
     },
@@ -1318,12 +1340,16 @@ export function AppProvider({
           reason={leavePrompt.reason}
           onRetry={async () => {
             const saved = await saveQueue.retry();
-            if (saved) closeLeavePrompt(true);
+            // Changes of an outdated session were dropped, so nothing holds the user back
+            if (saved || !saveQueue.hasUnsaved) closeLeavePrompt(true);
             return saved;
           }}
           onDiscard={() => closeLeavePrompt(true)}
           onCancel={() => closeLeavePrompt(false)}
         />
+      )}
+      {sessionStale && session && (
+        <StaleSessionDialog onSignIn={() => void leaveStaleSession()} />
       )}
     </AppContext.Provider>
   );

@@ -30,6 +30,12 @@ const en = {
     discardSignOut: 'Sign out and discard unsaved changes',
     discardSwitchUser: 'Switch user and discard unsaved changes',
   },
+  staleSession: {
+    title: 'Please sign in again',
+    message:
+      'This profile was changed or deleted somewhere else, for example in another browser tab. Your last change here could not be saved.',
+    signIn: 'Go to sign-in',
+  },
   auth: {
     welcomeTitle: 'Welcome to CalorieCounter',
     welcomeSubtitle:

@@ -17,7 +17,7 @@ import {
   importEncryptionKey,
 } from './crypto';
 import { getEffectiveFoodCache } from './foodCache';
-import type { StorageAdapter } from './storage/StorageAdapter';
+import { StaleSessionError, type StorageAdapter } from './storage/StorageAdapter';
 
 export class UsernameTakenError extends Error {
   constructor(message = 'Username already exists') {
@@ -31,6 +31,19 @@ export class ValidationError extends Error {
     super(message);
     this.name = 'ValidationError';
   }
+}
+
+const MIN_USERNAME_LENGTH = 2;
+const MIN_PASSWORD_LENGTH = 4;
+
+function requireValidUsername(rawUsername: string): string {
+  const username = rawUsername.trim();
+  if (username.length < MIN_USERNAME_LENGTH) throw new ValidationError('USERNAME_TOO_SHORT');
+  return username;
+}
+
+function requireValidPassword(password: string): void {
+  if (password.length < MIN_PASSWORD_LENGTH) throw new ValidationError('PASSWORD_TOO_SHORT');
 }
 
 /**
@@ -109,13 +122,8 @@ export class ProfileService {
     password: string,
     initialPreferences?: Partial<UserPreferences>,
   ): Promise<UnlockedSession> {
-    const username = rawUsername.trim();
-    if (username.length < 2) {
-      throw new ValidationError('USERNAME_TOO_SHORT');
-    }
-    if (password.length < 4) {
-      throw new ValidationError('PASSWORD_TOO_SHORT');
-    }
+    const username = requireValidUsername(rawUsername);
+    requireValidPassword(password);
 
     const existing = await this.findRecordByUsername(username);
     if (existing) {
@@ -138,9 +146,22 @@ export class ProfileService {
       updatedAt: now,
     };
 
+    const { record, session } = await this.sealProfile(profile, password);
+    await this.storage.saveProfile(record);
+    return session;
+  }
+
+  /**
+   * Encrypts a profile for a password with fresh salts and the current key derivation cost.
+   * Only builds the record; the caller decides how to store it.
+   */
+  private async sealProfile(
+    profile: UserProfileData,
+    password: string,
+  ): Promise<{ record: EncryptedProfileRecord; session: UnlockedSession }> {
     // Derive username lookup hash and encryption key with independent random salts
     const { hash: usernameHash, salt: usernameSalt } = await hashUsername(
-      username,
+      profile.username,
       undefined,
       this.iterations,
     );
@@ -153,29 +174,16 @@ export class ProfileService {
     );
     const { iv, ciphertext } = await encryptProfileData(profile, key);
 
-    const record: EncryptedProfileRecord = {
-      id,
+    const envelopeMeta = {
+      id: profile.id,
       usernameSalt,
       usernameHash,
       keySalt,
-      iv,
       iterations: this.iterations,
-      ciphertext,
-      updatedAt: now,
     };
-
-    await this.storage.saveProfile(record);
-
     return {
-      profile,
-      key,
-      envelopeMeta: {
-        id,
-        usernameSalt,
-        usernameHash,
-        keySalt,
-        iterations: this.iterations,
-      },
+      record: { ...envelopeMeta, iv, ciphertext, updatedAt: new Date().toISOString() },
+      session: { profile, key, envelopeMeta },
     };
   }
 
@@ -248,12 +256,45 @@ export class ProfileService {
    * Restores an encrypted profile using raw key bytes unlocked from Android Keystore via BiometricPrompt.
    */
   async authenticateWithRawKey(profileId: string, rawKeyBase64: string): Promise<UnlockedSession> {
-    const key = await importEncryptionKey(rawKeyBase64, this.extractableKeys);
+    let key: CryptoKey;
+    try {
+      key = await importEncryptionKey(rawKeyBase64, this.extractableKeys);
+    } catch {
+      throw new InvalidCredentialsError();
+    }
     return this.authenticateWithKey(profileId, key);
   }
 
   /**
+   * Checks the password of an open session against the stored profile. Throws
+   * `InvalidCredentialsError` if it is wrong, or `StaleSessionError` if the profile was
+   * deleted or got another key in the meantime.
+   */
+  async verifyPassword(session: UnlockedSession, password: string): Promise<void> {
+    const record = await this.storage.getProfile(session.envelopeMeta.id);
+    if (record?.keySalt !== session.envelopeMeta.keySalt) throw new StaleSessionError();
+    const key = await deriveEncryptionKey(password, record.keySalt, record.iterations);
+    await decryptProfileData(record.ciphertext, record.iv, key);
+  }
+
+  /**
+   * Stores the session's profile encrypted for a new password. The stored profile is replaced
+   * in a single write, so the old password keeps working if anything fails.
+   */
+  async changePassword(session: UnlockedSession, newPassword: string): Promise<UnlockedSession> {
+    requireValidPassword(newPassword);
+    const { record, session: next } = await this.sealProfile(session.profile, newPassword);
+    await this.storage.updateProfile(record, session.envelopeMeta.keySalt);
+    return next;
+  }
+
+  async deleteProfile(profileId: string): Promise<void> {
+    await this.storage.deleteProfile(profileId);
+  }
+
+  /**
    * Re-encrypts an updated profile with a fresh IV and saves it to the storage adapter.
+   * Throws `StaleSessionError` if the profile was deleted or got another key meanwhile.
    */
   async saveSession(
     session: UnlockedSession,
@@ -274,7 +315,7 @@ export class ProfileService {
       updatedAt: now,
     };
 
-    await this.storage.saveProfile(record);
+    await this.storage.updateProfile(record, session.envelopeMeta.keySalt);
 
     return {
       ...session,

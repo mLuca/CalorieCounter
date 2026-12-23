@@ -31,6 +31,12 @@ const de = {
     discardSignOut: 'Abmelden und Änderungen verwerfen',
     discardSwitchUser: 'Benutzer wechseln und Änderungen verwerfen',
   },
+  staleSession: {
+    title: 'Bitte erneut anmelden',
+    message:
+      'Dieses Profil wurde an anderer Stelle geändert oder gelöscht, zum Beispiel in einem anderen Browser-Tab. Deine letzte Änderung hier konnte nicht gespeichert werden.',
+    signIn: 'Zur Anmeldung',
+  },
   auth: {
     welcomeTitle: 'Willkommen bei CalorieCounter',
     welcomeSubtitle:

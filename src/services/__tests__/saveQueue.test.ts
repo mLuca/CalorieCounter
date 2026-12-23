@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UnlockedSession } from '../profileService';
 import { SaveQueue } from '../saveQueue';
+import { StaleSessionError } from '../storage/StorageAdapter';
 
-const snapshot = (label: string) => ({ label }) as unknown as UnlockedSession;
+const snapshot = (label: string, key = 'old') =>
+  ({ profile: { label }, key }) as unknown as UnlockedSession;
 
 describe('SaveQueue', () => {
   it('never runs two writes at once and stores the newest snapshot last', async () => {
@@ -16,7 +18,7 @@ describe('SaveQueue', () => {
       stored.push(session);
       running -= 1;
     });
-    const [first, second, third] = ['1', '2', '3'].map(snapshot);
+    const [first, second, third] = ['1', '2', '3'].map((label) => snapshot(label));
 
     void queue.enqueue(first);
     await Promise.resolve();
@@ -114,6 +116,76 @@ describe('SaveQueue', () => {
     const queue = new SaveQueue(save);
     void queue.enqueue(snapshot('a'));
     expect(await queue.flush()).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an outdated session once, without offering a retry', async () => {
+    const onFailedChange = vi.fn();
+    const onStale = vi.fn();
+    const save = vi.fn(async () => {
+      throw new StaleSessionError();
+    });
+    const queue = new SaveQueue(save, onFailedChange, onStale);
+
+    expect(await queue.enqueue(snapshot('a'))).toBe(false);
+    expect(onStale).toHaveBeenCalledTimes(1);
+    expect(onFailedChange).not.toHaveBeenCalled();
+    expect(queue.hasUnsaved).toBe(false);
+
+    // Nothing is left to save, so the user can sign out
+    expect(await queue.flush()).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs an exclusive task between writes and gives edits made meanwhile the new key', async () => {
+    const events: string[] = [];
+    const stored: UnlockedSession[] = [];
+    const queue = new SaveQueue(async (session) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      events.push('write');
+      stored.push(session);
+    });
+    const late = snapshot('late');
+
+    void queue.enqueue(snapshot('early'));
+    const task = queue.runExclusive(async () => {
+      events.push('task start');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      events.push('task end');
+      queue.adoptKey(snapshot('changed', 'new'));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 12));
+    void queue.enqueue(late);
+
+    await task;
+    expect(await queue.flush()).toBe(true);
+    expect(events).toEqual(['write', 'task start', 'task end', 'write']);
+    expect(stored.at(-1)).toMatchObject({ profile: late.profile, key: 'new' });
+  });
+
+  it('clears an earlier failure when an exclusive task has stored the same changes', async () => {
+    const queue = new SaveQueue(async () => {
+      throw new Error('disk full');
+    });
+    const failed = snapshot('a');
+    await queue.enqueue(failed);
+
+    await queue.runExclusive(async () => {
+      queue.adoptKey({ ...failed, key: 'new' } as unknown as UnlockedSession);
+    });
+    expect(queue.hasFailed).toBe(false);
+    expect(queue.hasUnsaved).toBe(false);
+  });
+
+  it('passes on the error of an exclusive task and keeps saving afterwards', async () => {
+    const save = vi.fn(async () => {});
+    const queue = new SaveQueue(save);
+    await expect(
+      queue.runExclusive(async () => {
+        throw new Error('wrong password');
+      }),
+    ).rejects.toThrow('wrong password');
+    expect(await queue.enqueue(snapshot('a'))).toBe(true);
     expect(save).toHaveBeenCalledTimes(1);
   });
 

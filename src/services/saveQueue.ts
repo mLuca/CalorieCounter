@@ -1,4 +1,5 @@
 import type { UnlockedSession } from './profileService';
+import { StaleSessionError } from './storage/StorageAdapter';
 
 /**
  * Serializes encrypted profile writes so rapid edits never race each other.
@@ -8,10 +9,14 @@ import type { UnlockedSession } from './profileService';
  *   recoverable by `retry()`, `flush()`, or simply the next edit.
  * - Returned promises never reject: they resolve to `false` when storing failed, and
  *   `onFailedChange` reports the current state so the UI can offer a retry.
+ * - A `StaleSessionError` can never be solved by a retry. It drops the changes and is reported
+ *   through `onStale` instead.
+ * - Password change, restore and deletion use `runExclusive()`, so no write overlaps them.
  */
 export class SaveQueue {
   private readonly save: (session: UnlockedSession) => Promise<unknown>;
   private readonly onFailedChange: (failed: boolean) => void;
+  private readonly onStale: () => void;
   private unsaved: UnlockedSession | null = null;
   private tail: Promise<boolean> = Promise.resolve(true);
   private failed = false;
@@ -19,14 +24,21 @@ export class SaveQueue {
   constructor(
     save: (session: UnlockedSession) => Promise<unknown>,
     onFailedChange: (failed: boolean) => void = () => {},
+    onStale: () => void = () => {},
   ) {
     this.save = save;
     this.onFailedChange = onFailedChange;
+    this.onStale = onStale;
   }
 
   /** True while the most recent write attempt failed and its changes are still unsaved. */
   get hasFailed(): boolean {
     return this.failed;
+  }
+
+  /** True while there are changes that have not been stored yet. */
+  get hasUnsaved(): boolean {
+    return this.unsaved !== null;
   }
 
   enqueue(session: UnlockedSession): Promise<boolean> {
@@ -56,6 +68,33 @@ export class SaveQueue {
     return this.unsaved === null;
   }
 
+  /**
+   * Runs `task` once all earlier writes have finished and holds back later ones until it is
+   * done. Unlike writes, the returned promise rejects when the task fails.
+   */
+  runExclusive<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(task);
+    this.tail = result.then(
+      () => true,
+      () => false,
+    );
+    return result;
+  }
+
+  /**
+   * To be called inside `runExclusive()` after `stored` was written with a new key. Edits made
+   * meanwhile still carry the old key, so they are moved to the new one before being written.
+   */
+  adoptKey(stored: UnlockedSession): void {
+    if (!this.unsaved) return;
+    if (this.unsaved.profile === stored.profile) {
+      // Earlier failed changes were part of what has just been stored
+      this.discard();
+      return;
+    }
+    this.unsaved = { ...stored, profile: this.unsaved.profile };
+  }
+
   /** Drops unsaved changes, e.g. after the user chose to sign out without saving. */
   discard(): void {
     this.unsaved = null;
@@ -74,7 +113,15 @@ export class SaveQueue {
 
     try {
       await this.save(snapshot);
-    } catch {
+    } catch (error) {
+      if (error instanceof StaleSessionError) {
+        // Without unsaved changes the session has already been replaced or signed out
+        if (this.unsaved !== null) {
+          this.discard();
+          this.onStale();
+        }
+        return false;
+      }
       // Stay silent if the changes were discarded while the write was running
       if (this.unsaved !== null) this.setFailed(true);
       return false;

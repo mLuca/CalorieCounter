@@ -2,6 +2,18 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { EncryptedProfileRecord } from '../../types/models';
 
 /**
+ * The stored profile was deleted or got another encryption key (password change, restored
+ * backup) since this session was opened, e.g. in another browser tab. Repeating the write can
+ * never succeed; the user has to sign in again.
+ */
+export class StaleSessionError extends Error {
+  constructor(message = 'The stored profile has changed since this session was opened') {
+    super(message);
+    this.name = 'StaleSessionError';
+  }
+}
+
+/**
  * Storage abstraction decoupled from UI and domain logic.
  *
  * Currently backed locally by IndexedDB (`IndexedDbStorageAdapter`), while keeping
@@ -12,7 +24,14 @@ import type { EncryptedProfileRecord } from '../../types/models';
 export interface StorageAdapter {
   listProfiles(): Promise<EncryptedProfileRecord[]>;
   getProfile(id: string): Promise<EncryptedProfileRecord | null>;
+  /** Stores a profile, replacing any existing one with the same ID */
   saveProfile(record: EncryptedProfileRecord): Promise<void>;
+  /**
+   * Replaces a stored profile only if it still exists with `expectedKeySalt`; otherwise throws
+   * `StaleSessionError`. Check and write must be atomic, so an outdated session can neither
+   * bring back a deleted profile nor undo a password change.
+   */
+  updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void>;
   deleteProfile(id: string): Promise<void>;
   countProfiles(): Promise<number>;
 }
@@ -63,6 +82,18 @@ export class IndexedDbStorageAdapter implements StorageAdapter {
     await db.put(STORE_NAME, record);
   }
 
+  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
+    const db = await this.getDb();
+    // Only await requests of this transaction here: it commits by itself as soon as it is idle
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const current = await tx.store.get(record.id);
+    if (current?.keySalt !== expectedKeySalt) {
+      await tx.done;
+      throw new StaleSessionError();
+    }
+    await Promise.all([tx.store.put(record), tx.done]);
+  }
+
   async deleteProfile(id: string): Promise<void> {
     const db = await this.getDb();
     await db.delete(STORE_NAME, id);
@@ -91,6 +122,11 @@ export class MemoryStorageAdapter implements StorageAdapter {
   }
 
   async saveProfile(record: EncryptedProfileRecord): Promise<void> {
+    this.store.set(record.id, { ...record });
+  }
+
+  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
+    if (this.store.get(record.id)?.keySalt !== expectedKeySalt) throw new StaleSessionError();
     this.store.set(record.id, { ...record });
   }
 
