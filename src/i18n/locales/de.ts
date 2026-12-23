@@ -16,6 +16,21 @@ const de = {
     gramsShort: 'g',
     pressBackAgainToExit: 'Zum Beenden erneut „Zurück“ drücken',
   },
+  crash: {
+    title: 'Etwas ist schiefgelaufen',
+    message: 'Diese Ansicht konnte nicht angezeigt werden. Deine gespeicherten Daten sind davon nicht betroffen.',
+    backToOverview: 'Zur Tagesübersicht',
+    reload: 'App neu laden',
+  },
+  saveError: {
+    banner: 'Deine letzten Änderungen konnten nicht gespeichert werden.',
+    retry: 'Erneut versuchen',
+    dialogTitle: 'Änderungen nicht gespeichert',
+    dialogMessage:
+      'Deine letzten Änderungen konnten nicht gespeichert werden. Wenn du jetzt fortfährst, gehen sie verloren.',
+    discardSignOut: 'Abmelden und Änderungen verwerfen',
+    discardSwitchUser: 'Benutzer wechseln und Änderungen verwerfen',
+  },
   auth: {
     welcomeTitle: 'Willkommen bei CalorieCounter',
     welcomeSubtitle:

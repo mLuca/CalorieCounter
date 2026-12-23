@@ -32,4 +32,14 @@ describe('AppNavigationService contract', () => {
     await nav.exitApp();
     expect(nav.exitCount).toBe(1);
   });
+
+  it('notifies resume listeners until they are removed', async () => {
+    const nav = new MockAppNavigationService();
+    const handler = vi.fn();
+    const unsub = await nav.addResumeListener(handler);
+    nav.triggerResume();
+    unsub();
+    nav.triggerResume();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
 });

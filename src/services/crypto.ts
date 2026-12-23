@@ -28,12 +28,19 @@ function getCrypto(): Crypto {
   return globalThis.crypto;
 }
 
+// Large enough to be fast, small enough to stay below engine limits on argument counts
+const BASE64_CHUNK_BYTES = 0x8000;
+
+/**
+ * Converts in chunks because appending every byte separately dominated the time needed to
+ * save large profiles.
+ */
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_BYTES) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_BYTES)));
   }
-  return btoa(binary);
+  return btoa(chunks.join(''));
 }
 
 export function base64ToBytes(base64: string): Uint8Array {

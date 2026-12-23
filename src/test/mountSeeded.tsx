@@ -1,0 +1,117 @@
+import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import '../i18n';
+import { AppRoutes } from '../App';
+import { AppProvider, type AppProviderProps } from '../context/AppContext';
+import { ProfileService } from '../services/profileService';
+import {
+  MemoryDevicePrefsStorage,
+  MemoryRememberedSessionStorage,
+} from '../services/sessionStorage';
+import { MemoryStorageAdapter } from '../services/storage/StorageAdapter';
+import type {
+  CachedFoodItem,
+  EncryptedProfileRecord,
+  FoodPortion,
+  Meal,
+  UserProfileData,
+} from '../types/models';
+
+export const TODAY = new Date(2026, 10, 29);
+export const TODAY_KEY = '2026-11-29';
+export const USERNAME = 'Max';
+export const PASSWORD = 'pass1234';
+
+const FAST_ITERATIONS = 1_000;
+
+/** In-memory storage whose writes can be counted, delayed or made to fail. */
+export class ControllableStorage extends MemoryStorageAdapter {
+  failWrites = false;
+  writeDelayMs = 0;
+  writeCount = 0;
+
+  async saveProfile(record: EncryptedProfileRecord): Promise<void> {
+    this.writeCount += 1;
+    if (this.writeDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.writeDelayMs));
+    }
+    if (this.failWrites) throw new Error('QuotaExceededError');
+    return super.saveProfile(record);
+  }
+}
+
+export function makePortion(id: string, name: string, calories: number): FoodPortion {
+  return {
+    id,
+    name,
+    unit: '100g',
+    amount: 100,
+    nutrientsPerUnit: { calories, carbs: 1, proteins: 1, fats: 1 },
+  };
+}
+
+export function makeMeal(id: string, name: string, portions: FoodPortion[]): Meal {
+  return {
+    id,
+    name,
+    isAutoNamed: false,
+    portions,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+}
+
+export function makeCachedFood(name: string, calories: number): CachedFoodItem {
+  return {
+    key: `manual:${name.toLowerCase()}`,
+    name,
+    source: 'manual',
+    unit: '100g',
+    nutrientsPerUnit: { calories, carbs: 1, proteins: 1, fats: 1 },
+    updatedAt: '2026-11-20T00:00:00.000Z',
+  };
+}
+
+export interface MountSeededOptions {
+  profile?: Partial<UserProfileData>;
+  path?: string;
+  /** Pass `null` to follow the system clock */
+  today?: Date | null;
+  props?: Partial<AppProviderProps>;
+}
+
+/** Mounts the app with a prepared profile that is already signed in. */
+export async function mountSeeded({
+  profile = {},
+  path = `/day/${TODAY_KEY}`,
+  today = TODAY,
+  props = {},
+}: MountSeededOptions = {}) {
+  const storage = new ControllableStorage();
+  const service = new ProfileService(storage, FAST_ITERATIONS);
+  const created = await service.createProfile(USERNAME, PASSWORD);
+  const session = await service.saveSession(created, { ...created.profile, ...profile });
+  const rememberedSession = new MemoryRememberedSessionStorage();
+  await rememberedSession.save({ profileId: session.profile.id, key: session.key });
+  storage.writeCount = 0;
+
+  const view = render(
+    <AppProvider
+      storageAdapter={storage}
+      devicePrefsStorage={new MemoryDevicePrefsStorage()}
+      rememberedSessionStorage={rememberedSession}
+      pbkdf2Iterations={FAST_ITERATIONS}
+      todayOverride={today ?? undefined}
+      {...props}
+    >
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </AppProvider>,
+  );
+
+  /** Decrypts what is actually stored, independent of the app's in-memory state */
+  const readStored = async () => (await service.authenticate(USERNAME, PASSWORD)).profile;
+
+  return { ...view, storage, service, readStored };
+}

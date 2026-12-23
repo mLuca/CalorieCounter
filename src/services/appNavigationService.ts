@@ -11,6 +11,8 @@ import { App as CapacitorApp } from '@capacitor/app';
 export interface AppNavigationService {
   isAndroidApp(): boolean;
   addBackButtonListener(handler: () => void): Promise<() => void>;
+  /** Notifies when the Android app returns to the foreground */
+  addResumeListener(handler: () => void): Promise<() => void>;
   exitApp(): Promise<void>;
 }
 
@@ -20,6 +22,10 @@ export class WebNoopAppNavigationService implements AppNavigationService {
   }
 
   async addBackButtonListener(_handler: () => void): Promise<() => void> {
+    return () => {};
+  }
+
+  async addResumeListener(_handler: () => void): Promise<() => void> {
     return () => {};
   }
 
@@ -42,6 +48,13 @@ export class CapacitorAppNavigationService implements AppNavigationService {
     };
   }
 
+  async addResumeListener(handler: () => void): Promise<() => void> {
+    const handle = await CapacitorApp.addListener('resume', handler);
+    return () => {
+      void handle.remove();
+    };
+  }
+
   async exitApp(): Promise<void> {
     await CapacitorApp.exitApp();
   }
@@ -52,6 +65,7 @@ export class CapacitorAppNavigationService implements AppNavigationService {
  */
 export class MockAppNavigationService implements AppNavigationService {
   private readonly listeners = new Set<() => void>();
+  private readonly resumeListeners = new Set<() => void>();
   public exitCount = 0;
 
   isAndroidApp(): boolean {
@@ -67,6 +81,19 @@ export class MockAppNavigationService implements AppNavigationService {
 
   triggerBack(): void {
     for (const listener of Array.from(this.listeners)) {
+      listener();
+    }
+  }
+
+  async addResumeListener(handler: () => void): Promise<() => void> {
+    this.resumeListeners.add(handler);
+    return () => {
+      this.resumeListeners.delete(handler);
+    };
+  }
+
+  triggerResume(): void {
+    for (const listener of Array.from(this.resumeListeners)) {
       listener();
     }
   }

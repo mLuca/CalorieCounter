@@ -67,8 +67,8 @@ export function DailyTrackingPage() {
 
   const handleConfirmDelete = async () => {
     if (!mealPendingDelete) return;
-    await deleteMeal(dateKey, mealPendingDelete.id);
-    playSound('delete');
+    const saved = await deleteMeal(dateKey, mealPendingDelete.id);
+    playSound(saved ? 'delete' : 'error');
     setMealPendingDelete(null);
   };
 
@@ -339,8 +339,8 @@ export function DailyTrackingPage() {
         open={favoritePickerOpen}
         favorites={favoriteMeals}
         onAddFavorite={async (fav) => {
-          await addFavoriteMealToDay(dateKey, fav.id);
-          playSound('save');
+          const added = await addFavoriteMealToDay(dateKey, fav.id);
+          playSound(added ? 'save' : 'error');
         }}
         onManageFavorites={() => {
           setFavoritePickerOpen(false);

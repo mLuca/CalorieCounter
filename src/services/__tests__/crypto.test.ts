@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   InvalidCredentialsError,
+  base64ToBytes,
+  bytesToBase64,
   createSalt,
   decryptProfileData,
   deriveEncryptionKey,
@@ -105,5 +107,15 @@ describe('crypto service', () => {
     await expect(
       decryptProfileData(tampered, encrypted.iv, rightKey),
     ).rejects.toBeInstanceOf(InvalidCredentialsError);
+  });
+
+  it('converts binary data to Base64 and back across chunk boundaries', () => {
+    for (const length of [0, 1, 2, 3, 0x8000 - 1, 0x8000, 0x8000 + 1, 200_003]) {
+      const bytes = Uint8Array.from({ length }, (_, index) => (index * 31) % 256);
+      const encoded = bytesToBase64(bytes);
+      // Compare as strings/booleans: element-wise matchers are slow for large arrays
+      expect(encoded === Buffer.from(bytes).toString('base64')).toBe(true);
+      expect(Buffer.from(base64ToBytes(encoded)).equals(Buffer.from(bytes))).toBe(true);
+    }
   });
 });

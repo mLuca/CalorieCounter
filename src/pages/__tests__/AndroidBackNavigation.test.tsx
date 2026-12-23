@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import '../../i18n';
 import { AppRoutes } from '../../App';
 import { AppProvider } from '../../context/AppContext';
@@ -12,6 +12,7 @@ import {
   MemoryRememberedSessionStorage,
 } from '../../services/sessionStorage';
 import { MemoryStorageAdapter } from '../../services/storage/StorageAdapter';
+import { mountSeeded } from '../../test/mountSeeded';
 
 const FIXED_TODAY = new Date(2026, 10, 28);
 const FAST_ITERATIONS = 1_000;
@@ -201,5 +202,30 @@ describe('Android hardware back button & gesture hierarchy', () => {
       appNavigationService.triggerBack();
     });
     expect(appNavigationService.exitCount).toBe(1);
+  });
+
+  it('closes an open dialog first, even if app state changed while it was open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 10, 29, 23, 50));
+      const user = userEvent.setup();
+      const appNavigationService = new MockAppNavigationService();
+      await mountSeeded({
+        path: '/day/2026-11-29/meal/m',
+        today: null,
+        props: { appNavigationService },
+      });
+      await user.click(await screen.findByRole('button', { name: 'Barcode scannen' }));
+
+      // The new day changes the app context, which must not put the page above its dialog
+      vi.setSystemTime(new Date(2026, 10, 30, 8, 0));
+      act(() => appNavigationService.triggerResume());
+      act(() => appNavigationService.triggerBack());
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Name der Mahlzeit')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

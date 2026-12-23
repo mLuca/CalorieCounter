@@ -44,5 +44,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: true,
+    // The longest end-to-end UI flows take almost 5 s (the default limit) on their own
+    testTimeout: 15_000,
   },
 });
