@@ -42,6 +42,14 @@ export function arePortionsEquivalent(a: FoodPortion, b: FoodPortion): boolean {
 }
 
 /**
+ * Checks whether two portions describe the same food with the same nutrients, ignoring
+ * how much of it was eaten.
+ */
+export function hasSameFoodData(a: FoodPortion, b: FoodPortion): boolean {
+  return arePortionsEquivalent({ ...a, amount: b.amount }, b);
+}
+
+/**
  * Produces a deterministic canonical key for a portion so two portion lists can be
  * compared order-independently without false negatives when items are reordered.
  */

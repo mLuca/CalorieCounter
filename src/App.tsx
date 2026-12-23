@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ErrorBoundary, RouteErrorBoundary } from './components/ErrorBoundary';
 import { AppProvider, useApp, type AppProviderProps } from './context/AppContext';
 import { AddMealPage } from './pages/AddMealPage';
 import { AuthPage } from './pages/AuthPage';
@@ -46,93 +47,97 @@ export function AppRoutes() {
   const todayPath = `/day/${toDateKey(today)}`;
 
   return (
-    <Routes>
-      <Route
-        path="/auth"
-        element={
-          session && !pendingBiometricSetup ? <Navigate to={todayPath} replace /> : <AuthPage />
-        }
-      />
-      <Route path="/switch-user" element={<AuthPage switchMode />} />
-      <Route
-        path="/day/:dateKey"
-        element={
-          <RequireAuth>
-            <DailyTrackingPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/day/:dateKey/meal/:mealId"
-        element={
-          <RequireAuth>
-            <AddMealPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/day/:dateKey/meal/:mealId/portion/:portionId"
-        element={
-          <RequireAuth>
-            <FoodPortionPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/favorites"
-        element={
-          <RequireAuth>
-            <FavoritesPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/favorites/:favoriteId"
-        element={
-          <RequireAuth>
-            <AddMealPage mode="favorite" />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/favorites/:favoriteId/portion/:portionId"
-        element={
-          <RequireAuth>
-            <FoodPortionPage mode="favorite" />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/calendar"
-        element={
-          <RequireAuth>
-            <CalendarPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/settings"
-        element={
-          <RequireAuth>
-            <SettingsPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="*"
-        element={<Navigate to={session ? todayPath : '/auth'} replace />}
-      />
-    </Routes>
+    <RouteErrorBoundary>
+      <Routes>
+        <Route
+          path="/auth"
+          element={
+            session && !pendingBiometricSetup ? <Navigate to={todayPath} replace /> : <AuthPage />
+          }
+        />
+        <Route path="/switch-user" element={<AuthPage switchMode />} />
+        <Route
+          path="/day/:dateKey"
+          element={
+            <RequireAuth>
+              <DailyTrackingPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/day/:dateKey/meal/:mealId"
+          element={
+            <RequireAuth>
+              <AddMealPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/day/:dateKey/meal/:mealId/portion/:portionId"
+          element={
+            <RequireAuth>
+              <FoodPortionPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/favorites"
+          element={
+            <RequireAuth>
+              <FavoritesPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/favorites/:favoriteId"
+          element={
+            <RequireAuth>
+              <AddMealPage mode="favorite" />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/favorites/:favoriteId/portion/:portionId"
+          element={
+            <RequireAuth>
+              <FoodPortionPage mode="favorite" />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/calendar"
+          element={
+            <RequireAuth>
+              <CalendarPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <RequireAuth>
+              <SettingsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="*"
+          element={<Navigate to={session ? todayPath : '/auth'} replace />}
+        />
+      </Routes>
+    </RouteErrorBoundary>
   );
 }
 
 export function App(props: Omit<AppProviderProps, 'children'> = {}) {
   return (
-    <AppProvider {...props}>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider {...props}>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AppProvider>
+    </ErrorBoundary>
   );
 }
 

@@ -10,6 +10,28 @@ export interface BarcodeScannerModalProps {
   onClose: () => void;
 }
 
+interface CameraScanner {
+  stop: () => Promise<void>;
+  clear: () => void;
+}
+
+/**
+ * Stops the camera if it is running. `html5-qrcode` throws synchronously (instead of
+ * rejecting) when the camera never started or is still starting, so both paths are handled.
+ */
+function releaseScanner(scanner: CameraScanner): void {
+  try {
+    scanner
+      .stop()
+      .then(() => scanner.clear())
+      .catch(() => {
+        // The scanner element is already gone; the camera itself has been stopped
+      });
+  } catch {
+    // Not running: nothing to release
+  }
+}
+
 /**
  * Cross-platform camera barcode scanner powered by `html5-qrcode`.
  * Supports EAN-13, EAN-8, UPC-A, UPC-E, and Code 128 in both desktop/mobile browsers
@@ -30,6 +52,9 @@ export function BarcodeScannerModal({
   );
   const [manualCode, setManualCode] = useState('');
   const detectedRef = useRef(false);
+  // Read through a ref so a new callback from the parent does not restart the camera
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
 
   // Android Back button closes the barcode scanner and returns to add-meal-page
   useHardwareBackButton(onClose, open);
@@ -42,7 +67,7 @@ export function BarcodeScannerModal({
     setManualCode('');
 
     let cancelled = false;
-    let scannerInstance: { stop: () => Promise<void>; clear: () => void } | null = null;
+    let scannerInstance: CameraScanner | null = null;
 
     // Dynamically import html5-qrcode so environments without camera APIs (e.g. jsdom)
     // degrade cleanly to the manual barcode input without crashing.
@@ -83,7 +108,7 @@ export function BarcodeScannerModal({
             const cleaned = sanitizeBarcode(decodedText);
             if (cleaned.length >= 4) {
               detectedRef.current = true;
-              onDetected(cleaned);
+              onDetectedRef.current(cleaned);
             }
           },
           () => {
@@ -91,9 +116,12 @@ export function BarcodeScannerModal({
           },
         );
 
-        if (!cancelled) {
-          setCameraState('active');
+        if (cancelled) {
+          // Permission was granted after the scanner was closed: turn the camera off again
+          releaseScanner(scanner);
+          return;
         }
+        setCameraState('active');
       } catch {
         if (!cancelled) {
           setCameraState('unavailable');
@@ -105,21 +133,9 @@ export function BarcodeScannerModal({
 
     return () => {
       cancelled = true;
-      if (scannerInstance) {
-        const instance = scannerInstance;
-        void instance
-          .stop()
-          .then(() => instance.clear())
-          .catch(() => {
-            try {
-              instance.clear();
-            } catch {
-              // Ignore cleanup errors when camera never started
-            }
-          });
-      }
+      if (scannerInstance) releaseScanner(scannerInstance);
     };
-  }, [open, onDetected, readerElementId]);
+  }, [open, readerElementId]);
 
   if (!open) return null;
 

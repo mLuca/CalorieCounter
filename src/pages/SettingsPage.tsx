@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Fingerprint,
@@ -15,6 +15,9 @@ import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import type { Language, ThemeMode } from '../types/models';
 import { toDateKey } from '../utils/dates';
+
+const MIN_CALORIE_LIMIT = 100;
+const MAX_CALORIE_LIMIT = 20000;
 
 /**
  * Preferences Page (`settings`).
@@ -45,9 +48,31 @@ export function SettingsPage() {
   const [limitInput, setLimitInput] = useState<string>(() =>
     String(profile?.preferences.dailyCalorieLimit ?? 2000),
   );
+  const savedLimitRef = useRef(profile?.preferences.dailyCalorieLimit ?? 2000);
   const [biometricBusy, setBiometricBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  /** Saves a finished edit of the calorie limit, or restores the saved value if invalid. */
+  const commitLimit = () => {
+    const parsed = Math.round(Number(limitInput));
+    if (!(parsed >= MIN_CALORIE_LIMIT && parsed <= MAX_CALORIE_LIMIT)) {
+      setLimitInput(String(savedLimitRef.current));
+      return;
+    }
+    setLimitInput(String(parsed));
+    if (parsed !== savedLimitRef.current) {
+      savedLimitRef.current = parsed;
+      void updatePreferences({ dailyCalorieLimit: parsed });
+    }
+  };
+
+  // Leaving without blurring the field first (e.g. browser history) must not lose the edit
+  const commitLimitRef = useRef(commitLimit);
+  commitLimitRef.current = commitLimit;
+  useEffect(() => () => commitLimitRef.current(), []);
 
   const handleBack = () => {
+    commitLimit();
     playSound('click');
     navigate(`/day/${toDateKey(today)}`);
   };
@@ -57,14 +82,6 @@ export function SettingsPage() {
   if (!profile) return null;
 
   const { language, theme, soundEnabled } = profile.preferences;
-
-  const handleLimitChange = (raw: string) => {
-    setLimitInput(raw);
-    const parsed = Math.round(Number(raw));
-    if (Number.isFinite(parsed) && parsed >= 100 && parsed <= 20000) {
-      void updatePreferences({ dailyCalorieLimit: parsed });
-    }
-  };
 
   const handleLanguageChange = (nextLang: Language) => {
     playSound('click');
@@ -84,9 +101,13 @@ export function SettingsPage() {
     }
   };
 
-  const handleLock = () => {
-    logout();
-    navigate('/auth', { replace: true });
+  const handleLock = async () => {
+    if (signingOut) return;
+    commitLimit();
+    setSigningOut(true);
+    const signedOut = await logout();
+    setSigningOut(false);
+    if (signedOut) navigate('/auth', { replace: true });
   };
 
   const handleBiometricToggle = async () => {
@@ -116,10 +137,7 @@ export function SettingsPage() {
   return (
     <PageShell
       title={t('settings.title')}
-      onBack={() => {
-        playSound('click');
-        navigate(`/day/${toDateKey(today)}`);
-      }}
+      onBack={handleBack}
     >
       <div className="space-y-4">
         {/* Active profile & user switching */}
@@ -146,8 +164,9 @@ export function SettingsPage() {
 
             <button
               type="button"
-              onClick={handleLock}
-              className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
+              disabled={signingOut}
+              onClick={() => void handleLock()}
+              className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-60 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
             >
               <LogOut className="h-4 w-4" />
               {t('settings.lockButton')}
@@ -166,11 +185,15 @@ export function SettingsPage() {
           <input
             id="daily-calorie-limit"
             type="number"
-            min="100"
-            max="20000"
+            min={MIN_CALORIE_LIMIT}
+            max={MAX_CALORIE_LIMIT}
             step="50"
             value={limitInput}
-            onChange={(e) => handleLimitChange(e.target.value)}
+            onChange={(e) => setLimitInput(e.target.value)}
+            onBlur={commitLimit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitLimit();
+            }}
             className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
         </section>

@@ -16,6 +16,20 @@ const en = {
     gramsShort: 'g',
     pressBackAgainToExit: 'Press back again to exit',
   },
+  crash: {
+    title: 'Something went wrong',
+    message: 'This view could not be displayed. Your saved data is not affected.',
+    backToOverview: 'Back to daily overview',
+    reload: 'Reload app',
+  },
+  saveError: {
+    banner: 'Your latest changes could not be saved.',
+    retry: 'Try again',
+    dialogTitle: 'Changes not saved',
+    dialogMessage: 'Your latest changes could not be saved. If you continue now, they will be lost.',
+    discardSignOut: 'Sign out and discard unsaved changes',
+    discardSwitchUser: 'Switch user and discard unsaved changes',
+  },
   auth: {
     welcomeTitle: 'Welcome to CalorieCounter',
     welcomeSubtitle:

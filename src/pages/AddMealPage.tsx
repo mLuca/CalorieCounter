@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Info, Loader2, Plus, ScanBarcode, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -84,6 +84,8 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [lookupPending, setLookupPending] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  // Identifies the current barcode lookup so results arriving after leaving are ignored
+  const lookupRequestIdRef = useRef(0);
 
   // Favourite-related UI states
   const [saveFavoriteModalOpen, setSaveFavoriteModalOpen] = useState(false);
@@ -96,6 +98,15 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
   const [deleteFavoriteDialogOpen, setDeleteFavoriteDialogOpen] = useState(false);
   const [portionPendingDelete, setPortionPendingDelete] = useState<FoodPortion | null>(null);
 
+  useEffect(
+    () => () => {
+      lookupRequestIdRef.current += 1;
+    },
+    [],
+  );
+
+  // Sync the name with stored data, but never replace what the user has typed (including a
+  // deliberately emptied name), e.g. after opening or deleting a food item
   useEffect(() => {
     if (isFavoriteMode) {
       if (!existingFavorite) return;
@@ -105,14 +116,8 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       return;
     }
 
-    if (!existingMeal) return;
-    if (existingMeal.isAutoNamed) {
-      if (!getDraftMealName(resolvedEntityId)) {
-        setMealName('');
-      }
-    } else {
-      setMealName(existingMeal.name);
-    }
+    if (!existingMeal || getDraftMealName(resolvedEntityId) !== undefined) return;
+    setMealName(existingMeal.isAutoNamed ? '' : existingMeal.name);
   }, [isFavoriteMode, existingFavorite, existingMeal, resolvedEntityId, getDraftMealName]);
 
   const portions = isFavoriteMode
@@ -142,6 +147,8 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
    *   enforces identical/overwrite duplicate rules.
    * - In `meal` mode: preserves `isUnmodifiedFavorite` if the user made no changes,
    *   clears it as soon as the name changes, and retains default auto-naming rules.
+   * - Food items are stored as soon as they are edited, so an unchanged name means there is
+   *   nothing to save.
    */
   const commitAndReturn = async () => {
     const trimmedName = mealName.trim();
@@ -176,6 +183,13 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
         return;
       }
 
+      if (existingFavorite?.name === trimmedName) {
+        clearDraftMealName(resolvedEntityId);
+        playSound('click');
+        navigate(returnPath);
+        return;
+      }
+
       const now = new Date().toISOString();
       const nextFavorite: FavoriteMeal = {
         id: resolvedEntityId,
@@ -191,9 +205,16 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
       return;
     }
 
-    const shouldSave = Boolean(existingMeal || portions.length > 0 || trimmedName.length > 0);
+    const isUnchanged = existingMeal
+      ? existingMeal.isAutoNamed
+        ? trimmedName.length === 0
+        : trimmedName === existingMeal.name
+      : trimmedName.length === 0;
 
-    if (shouldSave) {
+    if (isUnchanged) {
+      clearDraftMealName(resolvedEntityId);
+      playSound('click');
+    } else {
       const now = new Date().toISOString();
       const existingIndex = existingMeal
         ? existingMeals.findIndex((m) => m.id === existingMeal.id)
@@ -289,15 +310,18 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
     setLookupError(null);
     setLookupPending(true);
     setDraftMealName(resolvedEntityId, mealName);
+    const requestId = ++lookupRequestIdRef.current;
 
     try {
       const result = await lookupBarcode(barcode);
+      if (lookupRequestIdRef.current !== requestId) return;
       playSound('scan');
       const portionId = generateId();
       navigate(buildPortionPath(portionId), {
         state: { prefill: result },
       });
     } catch (err) {
+      if (lookupRequestIdRef.current !== requestId) return;
       playSound('error');
       if (err instanceof FoodNotFoundError) {
         setLookupError(t('meal.foodNotFound', { barcode }));
@@ -313,7 +337,7 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
         setLookupError(t('meal.foodLookupError'));
       }
     } finally {
-      setLookupPending(false);
+      if (lookupRequestIdRef.current === requestId) setLookupPending(false);
     }
   };
 
@@ -599,9 +623,9 @@ export function AddMealPage({ mode = 'meal' }: AddMealPageProps) {
           portions={portions}
           existingFavorites={favoriteMeals}
           onSave={async (favName, overwriteId) => {
-            await saveFavoriteMeal(favName, portions, overwriteId);
+            const saved = await saveFavoriteMeal(favName, portions, overwriteId);
             playSound('save');
-            setSavedFavoriteNotice(t('favorites.savedNotice', { name: favName }));
+            if (saved) setSavedFavoriteNotice(t('favorites.savedNotice', { name: favName }));
           }}
           onClose={() => setSaveFavoriteModalOpen(false)}
         />

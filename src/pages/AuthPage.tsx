@@ -120,8 +120,9 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
         autoBiometricAttemptedRef.current = true;
         setBiometricPending(true);
         const result = await loginWithBiometrics(profileId, targetUsername);
-        if (cancelled) return;
+        // Always end the pending state, even if this effect was restarted meanwhile
         setBiometricPending(false);
+        if (cancelled) return;
 
         if (result.success) {
           playSound('save');
@@ -222,13 +223,19 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
     setSubmitting(true);
     try {
       if (activeMode === 'create') {
-        await createProfile(username, password, { rememberMe: !isAndroidApp && rememberMe });
+        const created = await createProfile(username, password, {
+          rememberMe: !isAndroidApp && rememberMe,
+        });
+        if (!created) return;
         // In Android mode with available biometrics, stay on screen to show setup dialog
         if (isAndroidApp && biometricAvailable) {
           return;
         }
       } else {
-        await login(username, password, { rememberMe: !isAndroidApp && rememberMe });
+        const signedIn = await login(username, password, {
+          rememberMe: !isAndroidApp && rememberMe,
+        });
+        if (!signedIn) return;
       }
       playSound('save');
       navigate(`/day/${toDateKey(today)}`, { replace: true });
