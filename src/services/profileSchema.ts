@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { DEFAULT_PREFERENCES, type UserProfileData } from '../types/models';
+import {
+  DEFAULT_PREFERENCES,
+  MAX_CALORIE_LIMIT,
+  MIN_CALORIE_LIMIT,
+  type UserProfileData,
+} from '../types/models';
+import { MIN_USERNAME_LENGTH } from './profileService';
 
 /**
  * Structure of a decrypted profile, used to check backups before they are stored.
@@ -7,16 +13,18 @@ import { DEFAULT_PREFERENCES, type UserProfileData } from '../types/models';
  * - Everything added after version 1.0.0 is optional, so old backups stay valid.
  * - Unknown fields are kept, because a newer version may have added optional ones.
  * - JSON turns numbers like NaN into `null`; the app counts those as 0, and so does this.
+ *   The same goes for negative amounts.
  */
 const amount = z
   .number()
   .nullable()
-  .transform((value) => value ?? 0);
+  .transform((value) => Math.max(0, value ?? 0));
 
+/** A database value; missing means unknown, and so does a negative one, as in `foodFinder` */
 const optionalAmount = z
   .number()
   .nullish()
-  .transform((value) => value ?? undefined);
+  .transform((value) => (value != null && value >= 0 ? value : undefined));
 
 const nutrients = z.looseObject({
   calories: amount,
@@ -76,7 +84,13 @@ const favoriteMeal = z.looseObject({
 
 // A damaged setting must not prevent the meals from being restored
 const preferences = z.looseObject({
-  dailyCalorieLimit: z.number().positive().catch(DEFAULT_PREFERENCES.dailyCalorieLimit),
+  dailyCalorieLimit: z
+    .number()
+    .positive()
+    .transform((limit) =>
+      Math.min(MAX_CALORIE_LIMIT, Math.max(MIN_CALORIE_LIMIT, Math.round(limit))),
+    )
+    .catch(DEFAULT_PREFERENCES.dailyCalorieLimit),
   language: z.enum(['de', 'en']).catch(DEFAULT_PREFERENCES.language),
   theme: z.enum(['light', 'dark', 'system']).catch(DEFAULT_PREFERENCES.theme),
   soundEnabled: z.boolean().catch(DEFAULT_PREFERENCES.soundEnabled),
@@ -85,7 +99,8 @@ const preferences = z.looseObject({
 const profile = z.looseObject({
   schemaVersion: z.literal(1),
   id: z.string().min(1),
-  username: z.string().min(1),
+  // Nobody could sign in to a profile with a blank name
+  username: z.string().trim().min(MIN_USERNAME_LENGTH),
   preferences,
   logs: z.record(
     z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

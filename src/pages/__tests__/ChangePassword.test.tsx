@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useApp } from '../../context/AppContext';
 import { MockBiometricService } from '../../services/biometricService';
 import { PASSWORD, USERNAME, mountSeeded } from '../../test/mountSeeded';
@@ -57,7 +57,8 @@ describe('changing the password', () => {
   it.each([
     ['a wrong current password', ['wrong'], 'Das aktuelle Passwort ist falsch.'],
     ['different new passwords', [PASSWORD, 'abcd', 'abce'], 'Die Passwörter stimmen nicht überein.'],
-    ['a new password that is too short', [PASSWORD, 'abc'], /mindestens 4 Zeichen/],
+    // Reported first, because checking the current password takes a while
+    ['a new password that is too short', ['wrong', 'abc'], /mindestens 4 Zeichen/],
   ] as const)('refuses %s', async (_label, args, message) => {
     const user = userEvent.setup();
     const { service, storage } = await mountSeeded({ path: '/settings/password' });
@@ -139,6 +140,28 @@ describe('changing the password with biometric login on Android', () => {
     await waitFor(async () => expect(await biometricService.hasEnrollment(profileId)).toBe(true));
     const { secret } = await biometricService.unlock(profileId);
     await expect(service.authenticateWithRawKey(profileId, secret!)).resolves.toBeDefined();
+  });
+
+  it('does not offer it again if the device no longer supports it', async () => {
+    const user = userEvent.setup();
+    const biometricService = new MockBiometricService();
+    vi.spyOn(biometricService, 'isAvailable').mockResolvedValue(false);
+    const { profileId } = await mountSeeded({
+      props: { biometricService },
+      beforeMount: async (_storage, id) => {
+        await biometricService.enroll(id, 'old-key');
+      },
+    });
+    await user.type(await screen.findByLabelText('Benutzername'), USERNAME);
+    await user.type(screen.getByLabelText('Passwort'), PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Entsperren' }));
+    await user.click(await screen.findByRole('button', { name: 'Einstellungen öffnen' }));
+    await user.click(await screen.findByRole('button', { name: 'Passwort ändern' }));
+    await submit(user);
+
+    await screen.findByText('Dein Passwort wurde geändert.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await biometricService.hasEnrollment(profileId)).toBe(false);
   });
 
   it('keeps it if saving fails', async () => {

@@ -176,6 +176,38 @@ describe('profile check', () => {
     expect(parsed).toHaveProperty('addedLater', 'kept');
   });
 
+  it('treats negative amounts like the rest of the app', () => {
+    const profile = JSON.parse(JSON.stringify(oldProfile));
+    const portion = profile.logs['2026-11-01'].meals[0].portions[0];
+    portion.amount = -50;
+    portion.nutrientsPerUnit.carbs = -1;
+    portion.dbNutrientsPer100g = { calories: 0, carbs: -1 };
+
+    const parsed = parseProfileData(profile)?.logs['2026-11-01'].meals[0].portions[0];
+    expect(parsed?.amount).toBe(0);
+    expect(parsed?.nutrientsPerUnit).toEqual({ calories: 250, carbs: 0, proteins: 9, fats: 3 });
+    // Database values distinguish between zero and unknown
+    expect(parsed?.dbNutrientsPer100g?.calories).toBe(0);
+    expect(parsed?.dbNutrientsPer100g?.carbs).toBeUndefined();
+  });
+
+  it.each([
+    [5, 100],
+    [100, 100],
+    [1800.4, 1800],
+    [20000, 20000],
+    [999999, 20000],
+    [-5, 2000],
+  ])('turns a calorie limit of %d into %d', (dailyCalorieLimit, expected) => {
+    const preferences = { ...oldProfile.preferences, dailyCalorieLimit };
+    const parsed = parseProfileData({ ...oldProfile, preferences });
+    expect(parsed?.preferences.dailyCalorieLimit).toBe(expected);
+  });
+
+  it('removes spaces around the username', () => {
+    expect(parseProfileData({ ...oldProfile, username: ' Anna ' })?.username).toBe('Anna');
+  });
+
   it('replaces damaged settings instead of refusing the meals', () => {
     const parsed = parseProfileData({ ...oldProfile, preferences: { theme: 'pink' } });
     expect(parsed?.preferences).toEqual({
@@ -190,6 +222,8 @@ describe('profile check', () => {
     ['a day that is no date', { logs: { yesterday: { date: 'yesterday', meals: [] } } }],
     ['a meal without foods', { logs: { '2026-11-01': { date: '2026-11-01', meals: [{}] } } }],
     ['no username', { username: '' }],
+    ['a blank username', { username: '   ' }],
+    ['a username that is too short', { username: ' a ' }],
   ])('refuses %s', (_label, change) => {
     expect(parseProfileData({ ...oldProfile, ...change })).toBeNull();
   });

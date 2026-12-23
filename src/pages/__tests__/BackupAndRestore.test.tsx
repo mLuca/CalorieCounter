@@ -142,7 +142,7 @@ describe('restoring a backup', () => {
 
   it('replaces the active profile only after confirmation, and later edits are saved', async () => {
     const user = userEvent.setup();
-    const { readStored, backupFileService, rememberedSession, service } = await mountSettings({
+    const { readStored, backupFileService, rememberedSession } = await mountSettings({
       profile: dayWith('Lunch'),
     });
     await save(user);
@@ -162,16 +162,52 @@ describe('restoring a backup', () => {
     await screen.findByText('Lunch');
     expect((await readStored()).preferences.theme).toBe('system');
 
-    // The open session uses the new key, and so does the remembered one
+    // The open session uses the new key, but the device is no longer remembered
     await user.click(screen.getByRole('button', { name: 'Einstellungen öffnen' }));
     await user.click(screen.getByRole('switch', { name: 'Soundeffekte' }));
     await waitFor(async () =>
       expect((await readStored()).preferences.soundEnabled).toBe(false),
     );
-    const remembered = await rememberedSession.load();
-    await expect(
-      service.authenticateWithKey(remembered!.profileId, remembered!.key),
-    ).resolves.toBeDefined();
+    expect(await rememberedSession.load()).toBeNull();
+  });
+
+  it('does not remember a profile that was restored while signed out', async () => {
+    const user = userEvent.setup();
+    // The profile is remembered, but could not be read when the app started
+    const { storage, service, readStored, rememberedSession, profileId } = await mountSeeded({
+      beforeMount: (seeded) => {
+        seeded.failReads = true;
+      },
+    });
+    await screen.findByLabelText('Passwort');
+    storage.failReads = false;
+    expect((await rememberedSession.load())?.profileId).toBe(profileId);
+    const contents = await createBackup(await service.authenticate(USERNAME, PASSWORD), '1.1.0');
+
+    await openRestore(user, contents);
+    await user.click(await screen.findByRole('button', { name: 'Profil ersetzen' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Profil ersetzen' }),
+    );
+    await screen.findByTestId('daily-calories-consumed');
+    expect((await readStored()).id).toBe(profileId);
+    expect(await rememberedSession.load()).toBeNull();
+  });
+
+  it('refuses a name that is too short before asking about unsaved changes', async () => {
+    const user = userEvent.setup();
+    const { storage } = await mountSettings();
+    storage.failWrites = true;
+    await user.click(screen.getByRole('radio', { name: 'Dunkel' }));
+    await screen.findByTestId('save-error-banner');
+    await openRestore(user, await foreignBackup(USERNAME));
+
+    await user.type(await screen.findByLabelText('Anderer Benutzername'), 'M');
+    await user.click(screen.getByRole('button', { name: 'Unter diesem Namen wiederherstellen' }));
+    expect(await screen.findByText(/mindestens 2 Zeichen/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Benutzer wechseln und Änderungen verwerfen' }),
+    ).not.toBeInTheDocument();
   });
 
   it('never replaces a profile it has no access to, but can be added under another name', async () => {

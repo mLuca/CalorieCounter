@@ -14,7 +14,11 @@ import {
 } from '../context/AppContext';
 import { BackupFormatError, type BackupFile } from '../services/backup';
 import { InvalidCredentialsError } from '../services/crypto';
-import { UsernameTakenError, ValidationError } from '../services/profileService';
+import {
+  UsernameTakenError,
+  ValidationError,
+  requireValidUsername,
+} from '../services/profileService';
 import { StaleSessionError } from '../services/storage/StorageAdapter';
 import { toDateKey } from '../utils/dates';
 
@@ -108,7 +112,12 @@ export function RestoreBackupPage() {
 
   const handleCopy = (event: React.FormEvent) => {
     event.preventDefault();
-    if (opened) void run(() => restore(opened, { mode: 'copy', username: newUsername }));
+    if (!opened) return;
+    void run(async () => {
+      // Checked first: restoring may ask whether to discard unsaved changes
+      const username = requireValidUsername(newUsername);
+      await restore(opened, { mode: 'copy', username });
+    });
   };
 
   const conflict = opened?.conflict;

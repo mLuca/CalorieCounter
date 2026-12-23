@@ -20,11 +20,13 @@ import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { useBackupSaver } from '../hooks/useBackupSaver';
 import { useLatestRef } from '../hooks/useLatestRef';
-import type { Language, ThemeMode } from '../types/models';
+import {
+  MAX_CALORIE_LIMIT,
+  MIN_CALORIE_LIMIT,
+  type Language,
+  type ThemeMode,
+} from '../types/models';
 import { toDateKey } from '../utils/dates';
-
-const MIN_CALORIE_LIMIT = 100;
-const MAX_CALORIE_LIMIT = 20000;
 
 const SECONDARY_BUTTON_CLASS =
   'inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';

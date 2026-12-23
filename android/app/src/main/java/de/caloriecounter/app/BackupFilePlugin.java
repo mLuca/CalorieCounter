@@ -18,6 +18,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Local Capacitor plugin that saves a backup to a place chosen in Android's "Save as" dialog.
@@ -26,13 +27,16 @@ import java.nio.charset.StandardCharsets;
 @CapacitorPlugin(name = "BackupFile")
 public class BackupFilePlugin extends Plugin {
 
-    /** Kept on this side, so the web app can only write to a file the user has just chosen. */
-    private Uri destination;
+    /**
+     * Kept on this side, so the web app can only write to a file the user has just chosen.
+     * Set on the main thread and read on Capacitor's plugin thread.
+     */
+    private final AtomicReference<Uri> destination = new AtomicReference<>();
 
     /** Must not receive the contents: see NativeAndroidBackupFileService in the web app. */
     @PluginMethod
     public void chooseDestination(PluginCall call) {
-        destination = null;
+        destination.set(null);
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json")
@@ -50,19 +54,21 @@ public class BackupFilePlugin extends Plugin {
             return;
         }
         Intent data = activityResult.getData();
+        Uri chosen = null;
         if (activityResult.getResultCode() == Activity.RESULT_OK && data != null) {
-            destination = data.getData();
+            chosen = data.getData();
         }
+        destination.set(chosen);
         JSObject result = new JSObject();
-        result.put("chosen", destination != null);
+        result.put("chosen", chosen != null);
         call.resolve(result);
     }
 
     @PluginMethod
     public void write(PluginCall call) {
         String contents = call.getString("contents");
-        Uri uri = destination;
-        destination = null;
+        // Each choice allows a single write
+        Uri uri = destination.getAndSet(null);
         if (contents == null || uri == null) {
             call.reject("No destination or contents");
             return;

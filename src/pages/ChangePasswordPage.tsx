@@ -8,7 +8,7 @@ import { PasswordField } from '../components/PasswordField';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { useBackupSaver } from '../hooks/useBackupSaver';
 import { InvalidCredentialsError } from '../services/crypto';
-import { ValidationError } from '../services/profileService';
+import { ValidationError, requireValidPassword } from '../services/profileService';
 import { StaleSessionError } from '../services/storage/StorageAdapter';
 
 const PRIMARY_BUTTON_CLASS =
@@ -51,6 +51,8 @@ export function ChangePasswordPage() {
 
     setBusy(true);
     try {
+      // Checked before the slow verification of the current password
+      requireValidPassword(newPassword);
       const { biometricsRemoved } = await changePassword(currentPassword, newPassword);
       playSound('save');
       setChanged(true);

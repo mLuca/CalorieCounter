@@ -635,20 +635,19 @@ export function AppProvider({
   );
 
   /**
-   * Gives the remembered key of a profile its current value. Keys of other profiles are left
-   * alone. Returns whether this profile was remembered.
+   * Gives the remembered key of a profile its current value, if it is the remembered one.
+   * Keys of other profiles are left alone.
    */
   const updateRememberedKey = useCallback(
-    async (current: UnlockedSession): Promise<boolean> => {
+    async (current: UnlockedSession): Promise<void> => {
       const remembered = await rememberedStorage.load();
-      if (remembered?.profileId !== current.profile.id) return false;
+      if (remembered?.profileId !== current.profile.id) return;
       try {
         await rememberedStorage.save({ profileId: current.profile.id, key: current.key });
       } catch {
         // The old key no longer fits, so the user has to enter the password next time
         await rememberedStorage.clear();
       }
-      return true;
     },
     [rememberedStorage],
   );
@@ -676,8 +675,9 @@ export function AppProvider({
         if (isAndroidApp) {
           // An enrollment of the replaced version holds a key that no longer fits
           await biometricService.unenroll(restored.profile.id);
-        } else if (!(await updateRememberedKey(restored))) {
-          // Like signing in without "Remember me"
+        } else {
+          // Like signing in without "Remember me", even if this profile was remembered before:
+          // a restore must not keep a device signed in with the password of the backup
           await rememberedStorage.clear();
         }
       });
@@ -692,7 +692,6 @@ export function AppProvider({
       devicePrefs,
       isAndroidApp,
       biometricService,
-      updateRememberedKey,
       rememberedStorage,
       refreshProfileCount,
     ],
@@ -737,7 +736,8 @@ export function AppProvider({
         const enrolled = await biometricService.hasEnrollment(next.profile.id);
         if (enrolled) await biometricService.unenroll(next.profile.id);
         setBiometricEnabledForCurrentUser(false);
-        return { biometricsRemoved: enrolled };
+        // Setting it up again is only offered if the device still supports it
+        return { biometricsRemoved: enrolled && biometricAvailable };
       }),
     [
       runAccountTask,
@@ -746,6 +746,7 @@ export function AppProvider({
       isAndroidApp,
       updateRememberedKey,
       biometricService,
+      biometricAvailable,
     ],
   );
 

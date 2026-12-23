@@ -33,16 +33,18 @@ export class ValidationError extends Error {
   }
 }
 
-const MIN_USERNAME_LENGTH = 2;
+export const MIN_USERNAME_LENGTH = 2;
 const MIN_PASSWORD_LENGTH = 4;
 
-function requireValidUsername(rawUsername: string): string {
+/** Returns the trimmed username, or throws `ValidationError` if it is too short. */
+export function requireValidUsername(rawUsername: string): string {
   const username = rawUsername.trim();
   if (username.length < MIN_USERNAME_LENGTH) throw new ValidationError('USERNAME_TOO_SHORT');
   return username;
 }
 
-function requireValidPassword(password: string): void {
+/** Throws `ValidationError` if a new password is too short. */
+export function requireValidPassword(password: string): void {
   if (password.length < MIN_PASSWORD_LENGTH) throw new ValidationError('PASSWORD_TOO_SHORT');
 }
 
