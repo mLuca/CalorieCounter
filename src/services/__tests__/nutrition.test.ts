@@ -3,8 +3,8 @@ import {
   calculateDayTotals,
   calculateMealTotals,
   calculatePortionTotals,
-  convertNutrientsBetweenUnits,
   getDayCalorieStatus,
+  scaleNutrients,
 } from '../nutrition';
 import type { DailyLog, FoodPortion, Meal } from '../../types/models';
 
@@ -71,16 +71,9 @@ describe('nutrition domain calculations', () => {
     });
   });
 
-  it('converts per-unit nutrients proportionally between 100g, cup, and tbsp while leaving portion unchanged', () => {
-    const per100g = { calories: 100, carbs: 10, proteins: 5, fats: 2 };
-    const perCup = convertNutrientsBetweenUnits(per100g, '100g', 'cup');
-    expect(perCup).toEqual({ calories: 240, carbs: 24, proteins: 12, fats: 4.8 });
-
-    const perTbsp = convertNutrientsBetweenUnits(per100g, '100g', 'tbsp');
-    expect(perTbsp).toEqual({ calories: 15, carbs: 1.5, proteins: 0.8, fats: 0.3 });
-
-    const perPortion = convertNutrientsBetweenUnits(per100g, '100g', 'portion');
-    expect(perPortion).toEqual(per100g);
+  it('scales nutrients without rounding and keeps unknown values unknown', () => {
+    const perTbsp = scaleNutrients({ calories: 100, proteins: 5, fats: 0 }, 0.15);
+    expect(perTbsp).toEqual({ calories: 15, proteins: 0.75, fats: 0 });
   });
 
   it('aggregates meal totals, day totals, and calendar status (empty / within / over)', () => {

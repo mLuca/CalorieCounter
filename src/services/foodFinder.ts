@@ -1,6 +1,6 @@
 import { decodeHTML } from 'entities/decode';
-import type { NutrientProfile } from '../types/models';
-import { roundNutrient } from './nutrition';
+import type { NutrientKey, NutrientValues } from '../types/models';
+import { NUTRIENT_KEYS, roundNutrient, scaleNutrients } from './nutrition';
 
 /**
  * Decodes HTML character entities returned by Open Food Facts (e.g. `&quot;` -> `"`,
@@ -19,7 +19,8 @@ export function decodeHtmlEntities(raw?: string): string {
 
 /**
  * Result returned by the Open Food Facts food-finder service.
- * Nutrients are normalized to per-100g values, and when the database (DE or World
+ * Nutrients are normalized to per-100g values (values the database lacks are left out rather
+ * than reported as 0), and when the database (DE or World
  * fallback) also provides serving/portion data, `nutrientsPerPortion` and `servingSize`
  * are populated so `food-portion-page` can preselect the `Portion` unit.
  */
@@ -27,9 +28,9 @@ export interface FoodLookupResult {
   barcode: string;
   name: string;
   brand?: string;
-  nutrientsPer100g: NutrientProfile;
+  nutrientsPer100g: NutrientValues;
   /** Per-portion/serving nutrients when available in Open Food Facts */
-  nutrientsPerPortion?: NutrientProfile;
+  nutrientsPerPortion?: NutrientValues;
   /** Human-readable portion description (e.g., "1 Riegel (45 g)" or "30 g") */
   servingSize?: string;
   /**
@@ -214,48 +215,56 @@ function normalizeBrand(raw?: string | string[]): string | undefined {
   return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
+/** Reads a number; negative values are data errors and count as missing */
 function toNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value.replace(',', '.'));
-    if (Number.isFinite(parsed)) return parsed;
+  let parsed = NaN;
+  if (typeof value === 'number') {
+    parsed = value;
+  } else if (typeof value === 'string' && value.trim() !== '') {
+    parsed = Number(value.replace(',', '.'));
   }
-  return null;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
+const KJ_PER_KCAL = 4.184;
+
+const NUTRIMENT_NAMES: Record<Exclude<NutrientKey, 'calories'>, string> = {
+  carbs: 'carbohydrates',
+  proteins: 'proteins',
+  fats: 'fat',
+};
+
 /**
- * Extracts per-100g calories, carbs, proteins, and fats from an Open Food Facts
- * nutriments payload. Falls back from `energy-kcal_100g` to converting kJ (`energy_100g`)
- * when German labels only report kilojoules.
+ * Reads the values stored for exactly one reference (`100g` or `serving`). The fields without
+ * such a suffix are ignored: they hold whatever the label was entered with, often a serving.
+ * Energy given only in kilojoules is converted.
  */
-function parseNutrimentsPer100g(nutriments?: Record<string, unknown>): NutrientProfile {
-  if (!nutriments) {
-    return { calories: 0, carbs: 0, proteins: 0, fats: 0 };
+function readNutriments(
+  nutriments: Record<string, unknown> | undefined,
+  suffix: '100g' | 'serving',
+): NutrientValues {
+  const values: NutrientValues = {};
+  if (!nutriments) return values;
+
+  const kcal = toNumber(nutriments[`energy-kcal_${suffix}`]);
+  const kj = toNumber(nutriments[`energy-kj_${suffix}`]) ?? toNumber(nutriments[`energy_${suffix}`]);
+  if (kcal !== null) values.calories = kcal;
+  else if (kj !== null) values.calories = kj / KJ_PER_KCAL;
+
+  for (const key of ['carbs', 'proteins', 'fats'] as const) {
+    const value = toNumber(nutriments[`${NUTRIMENT_NAMES[key]}_${suffix}`]);
+    if (value !== null) values[key] = value;
   }
+  return values;
+}
 
-  let calories =
-    toNumber(nutriments['energy-kcal_100g']) ??
-    toNumber(nutriments['energy-kcal_value']) ??
-    toNumber(nutriments['energy-kcal']);
-
-  if (calories === null) {
-    const energyKj =
-      toNumber(nutriments['energy-kj_100g']) ?? toNumber(nutriments['energy_100g']);
-    calories = energyKj !== null ? energyKj / 4.184 : 0;
+function roundAll(values: NutrientValues): NutrientValues {
+  const rounded: NutrientValues = {};
+  for (const key of NUTRIENT_KEYS) {
+    const value = values[key];
+    if (value !== undefined) rounded[key] = roundNutrient(value);
   }
-
-  const carbs =
-    toNumber(nutriments['carbohydrates_100g']) ?? toNumber(nutriments['carbohydrates']) ?? 0;
-  const proteins =
-    toNumber(nutriments['proteins_100g']) ?? toNumber(nutriments['proteins']) ?? 0;
-  const fats = toNumber(nutriments['fat_100g']) ?? toNumber(nutriments['fat']) ?? 0;
-
-  return {
-    calories: roundNutrient(calories),
-    carbs: roundNutrient(carbs),
-    proteins: roundNutrient(proteins),
-    fats: roundNutrient(fats),
-  };
+  return rounded;
 }
 
 /**
@@ -285,83 +294,42 @@ function extractServingQuantityGrams(product: OpenFoodFactsProduct): number | nu
 }
 
 /**
- * Resolves per-portion (per-serving) nutrition from Open Food Facts (works identically
- * on both the DE endpoint and World fallback):
- * 1. Uses explicit `*_serving` nutriments when provided by the database.
- * 2. Otherwise derives per-portion nutrients from `nutrientsPer100g` × (`servingQuantity / 100`)
- *    when a valid gram/ml `serving_quantity` or `serving_size` is present.
- * Returns `undefined` when the database contains no portion/serving information.
+ * Resolves the nutrition of a product (works identically on the DE endpoint and World
+ * fallback). Each nutrient is taken from the per-100g or per-serving value given for it. If
+ * only the other one exists, it is converted when the serving weight is known, and otherwise
+ * left out as unknown. `nutrientsPerPortion` is omitted without any serving values.
  */
-function parsePortionInfo(
+function parseNutrition(
   product: OpenFoodFactsProduct,
-  nutrientsPer100g: NutrientProfile,
-): { nutrientsPerPortion?: NutrientProfile; servingSize?: string } {
-  const nutriments = product.nutriments;
+): Pick<FoodLookupResult, 'nutrientsPer100g' | 'nutrientsPerPortion' | 'servingSize'> {
+  const listed100g = readNutriments(product.nutriments, '100g');
+  const listedServing = readNutriments(product.nutriments, 'serving');
   const servingQuantity = extractServingQuantityGrams(product);
-  const rawServingSize = decodeHtmlEntities(product.serving_size);
-  const servingSize =
-    rawServingSize ||
-    (servingQuantity !== null
-      ? `${servingQuantity} ${decodeHtmlEntities(product.serving_quantity_unit) || 'g'}`
-      : undefined);
 
-  if (nutriments) {
-    let servingCalories = toNumber(nutriments['energy-kcal_serving']);
-    if (servingCalories === null) {
-      const servingKj =
-        toNumber(nutriments['energy-kj_serving']) ?? toNumber(nutriments['energy_serving']);
-      if (servingKj !== null) {
-        servingCalories = servingKj / 4.184;
-      }
-    }
-
-    const servingCarbs = toNumber(nutriments['carbohydrates_serving']);
-    const servingProteins = toNumber(nutriments['proteins_serving']);
-    const servingFats = toNumber(nutriments['fat_serving']);
-
-    const hasExplicitServing =
-      servingCalories !== null ||
-      servingCarbs !== null ||
-      servingProteins !== null ||
-      servingFats !== null;
-
-    if (hasExplicitServing) {
-      const ratio = servingQuantity !== null ? servingQuantity / 100 : null;
-      return {
-        servingSize,
-        nutrientsPerPortion: {
-          calories: roundNutrient(
-            servingCalories ?? (ratio !== null ? nutrientsPer100g.calories * ratio : 0),
-          ),
-          carbs: roundNutrient(
-            servingCarbs ?? (ratio !== null ? nutrientsPer100g.carbs * ratio : 0),
-          ),
-          proteins: roundNutrient(
-            servingProteins ?? (ratio !== null ? nutrientsPer100g.proteins * ratio : 0),
-          ),
-          fats: roundNutrient(
-            servingFats ?? (ratio !== null ? nutrientsPer100g.fats * ratio : 0),
-          ),
-        },
-      };
-    }
-  }
-
-  // Fallback: derive per-portion values from serving quantity (g/ml) + per-100g nutriments
+  let per100g = listed100g;
+  let perServing = listedServing;
   if (servingQuantity !== null) {
-    const factor = servingQuantity / 100;
-    return {
-      servingSize,
-      nutrientsPerPortion: {
-        calories: roundNutrient(nutrientsPer100g.calories * factor),
-        carbs: roundNutrient(nutrientsPer100g.carbs * factor),
-        proteins: roundNutrient(nutrientsPer100g.proteins * factor),
-        fats: roundNutrient(nutrientsPer100g.fats * factor),
-      },
-    };
+    const ratio = servingQuantity / 100;
+    per100g = { ...scaleNutrients(listedServing, 1 / ratio), ...listed100g };
+    perServing = { ...scaleNutrients(listed100g, ratio), ...listedServing };
   }
 
-  return {};
+  const servingSize = describeServing(product, servingQuantity);
+  const hasServing = Object.keys(perServing).length > 0;
+  return {
+    nutrientsPer100g: roundAll(per100g),
+    ...(hasServing ? { nutrientsPerPortion: roundAll(perServing) } : {}),
+    ...(servingSize && (hasServing || servingQuantity !== null) ? { servingSize } : {}),
+  };
+}
+
+function describeServing(
+  product: OpenFoodFactsProduct,
+  servingQuantity: number | null,
+): string | undefined {
+  const label = decodeHtmlEntities(product.serving_size);
+  if (label || servingQuantity === null) return label || undefined;
+  return `${servingQuantity} ${decodeHtmlEntities(product.serving_quantity_unit) || 'g'}`;
 }
 
 /**
@@ -433,16 +401,11 @@ export async function lookupFoodByBarcode(
           '',
       );
 
-      const nutrientsPer100g = parseNutrimentsPer100g(product.nutriments);
-      const { nutrientsPerPortion, servingSize } = parsePortionInfo(product, nutrientsPer100g);
-
       return {
         barcode,
         name: name || barcode,
         brand: normalizeBrand(product.brands),
-        nutrientsPer100g,
-        ...(nutrientsPerPortion ? { nutrientsPerPortion } : {}),
-        ...(servingSize ? { servingSize } : {}),
+        ...parseNutrition(product),
         source: endpoint.source,
       };
     } catch (error) {
@@ -486,36 +449,21 @@ function parseSearchProducts(
     }
     seenCodes.add(barcode);
 
-    const hasNutriments = Boolean(product.nutriments) || expectNutrients;
-    const nutrientsPer100g = hasNutriments
-      ? parseNutrimentsPer100g(product.nutriments)
-      : { calories: 0, carbs: 0, proteins: 0, fats: 0 };
-
-    if (hasNutriments) {
-      const { nutrientsPerPortion, servingSize } = parsePortionInfo(product, nutrientsPer100g);
+    if (product.nutriments || expectNutrients) {
       results.push({
         barcode,
         name,
         brand: normalizeBrand(product.brands),
-        nutrientsPer100g,
-        ...(nutrientsPerPortion ? { nutrientsPerPortion } : {}),
-        ...(servingSize ? { servingSize } : {}),
+        ...parseNutrition(product),
         source,
       });
     } else {
-      const servingQty = extractServingQuantityGrams(product);
-      const rawServingSize = decodeHtmlEntities(product.serving_size);
-      const servingSize =
-        rawServingSize ||
-        (servingQty !== null
-          ? `${servingQty} ${decodeHtmlEntities(product.serving_quantity_unit) || 'g'}`
-          : undefined);
-
+      const servingSize = describeServing(product, extractServingQuantityGrams(product));
       results.push({
         barcode,
         name,
         brand: normalizeBrand(product.brands),
-        nutrientsPer100g,
+        nutrientsPer100g: {},
         ...(servingSize ? { servingSize } : {}),
         nutrientsLoaded: false,
         source,

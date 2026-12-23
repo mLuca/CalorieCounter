@@ -25,6 +25,28 @@ export function makeFoodCacheKey(portion: Pick<FoodPortion, 'name' | 'barcode'>)
   return `manual:${normalized}`;
 }
 
+function toCachedFood(key: string, portion: FoodPortion, updatedAt: string): CachedFoodItem {
+  const barcode = portion.barcode?.trim() || undefined;
+  return {
+    key,
+    name: decodeHtmlEntities(portion.name),
+    source: barcode ? 'barcode' : 'manual',
+    barcode,
+    brand: decodeHtmlEntities(portion.brand) || undefined,
+    unit: portion.unit,
+    nutrientsPerUnit: { ...portion.nutrientsPerUnit },
+    servingSize: decodeHtmlEntities(portion.servingSize) || undefined,
+    missingNutrients: portion.missingNutrients,
+    dbName: portion.dbName,
+    hasCustomNutrients: portion.hasCustomNutrients,
+    dbNutrientsPer100g: portion.dbNutrientsPer100g ? { ...portion.dbNutrientsPer100g } : undefined,
+    dbNutrientsPerPortion: portion.dbNutrientsPerPortion
+      ? { ...portion.dbNutrientsPerPortion }
+      : undefined,
+    updatedAt,
+  };
+}
+
 /**
  * Adds or updates a `CachedFoodItem` entry derived from a saved `FoodPortion`.
  *
@@ -37,83 +59,43 @@ export function upsertFoodCacheFromPortion(
   portion: FoodPortion,
   timestampIso: string = new Date().toISOString(),
 ): CachedFoodItem[] {
-  const key = makeFoodCacheKey(portion);
-  if (!key) {
-    return existingCache ? [...existingCache] : [];
-  }
-
-  const trimmedName = decodeHtmlEntities(portion.name);
-  const isBarcode = Boolean(portion.barcode && portion.barcode.trim());
-  const nextItem: CachedFoodItem = {
-    key,
-    name: trimmedName,
-    source: isBarcode ? 'barcode' : 'manual',
-    barcode: isBarcode ? portion.barcode?.trim() : undefined,
-    brand: decodeHtmlEntities(portion.brand) || undefined,
-    unit: portion.unit,
-    nutrientsPerUnit: { ...portion.nutrientsPerUnit },
-    servingSize: decodeHtmlEntities(portion.servingSize) || undefined,
-    dbNutrientsPer100g: portion.dbNutrientsPer100g ? { ...portion.dbNutrientsPer100g } : undefined,
-    dbNutrientsPerPortion: portion.dbNutrientsPerPortion
-      ? { ...portion.dbNutrientsPerPortion }
-      : undefined,
-    updatedAt: timestampIso,
-  };
-
   const current = existingCache ?? [];
-  const existingIdx = current.findIndex((item) => item.key === key);
-  if (existingIdx >= 0) {
-    return current.map((item, idx) => (idx === existingIdx ? nextItem : item));
-  }
-  return [...current, nextItem];
+  const key = makeFoodCacheKey(portion);
+  if (!key) return [...current];
+
+  const nextItem = toCachedFood(key, portion, timestampIso);
+  return current.some((item) => item.key === key)
+    ? current.map((item) => (item.key === key ? nextItem : item))
+    : [...current, nextItem];
 }
 
 /**
- * Returns the user's cached foods, automatically backfilling any food portions
- * logged before `foodCache` existed so older profiles work seamlessly.
+ * Returns the profile's food cache. Profiles older than the cache get one built from their
+ * logged foods (oldest to newest, so the latest values win). Called once when a profile is
+ * opened; every version that stored a cache stored a complete one, so an existing cache only
+ * has its texts cleaned up.
  */
-export function getEffectiveFoodCache(profile: UserProfileData): CachedFoodItem[] {
-  const map = new Map<string, CachedFoodItem>();
-
-  // Backfill from historical logs first (oldest -> newest) so explicit cache entries take precedence
-  const sortedDates = Object.keys(profile.logs).sort();
-  for (const dateKey of sortedDates) {
-    const log = profile.logs[dateKey];
-    for (const meal of log.meals) {
-      for (const portion of meal.portions) {
-        const key = makeFoodCacheKey(portion);
-        if (!key) continue;
-        const isBarcode = Boolean(portion.barcode && portion.barcode.trim());
-        map.set(key, {
-          key,
-          name: decodeHtmlEntities(portion.name),
-          source: isBarcode ? 'barcode' : 'manual',
-          barcode: isBarcode ? portion.barcode?.trim() : undefined,
-          brand: decodeHtmlEntities(portion.brand) || undefined,
-          unit: portion.unit,
-          nutrientsPerUnit: { ...portion.nutrientsPerUnit },
-          servingSize: decodeHtmlEntities(portion.servingSize) || undefined,
-          dbNutrientsPer100g: portion.dbNutrientsPer100g
-            ? { ...portion.dbNutrientsPer100g }
-            : undefined,
-          dbNutrientsPerPortion: portion.dbNutrientsPerPortion
-            ? { ...portion.dbNutrientsPerPortion }
-            : undefined,
-          updatedAt: meal.updatedAt || meal.createdAt,
-        });
-      }
-    }
-  }
-
-  for (const item of profile.foodCache ?? []) {
-    map.set(item.key, {
+export function getEffectiveFoodCache(
+  profile: Pick<UserProfileData, 'logs' | 'foodCache'>,
+): CachedFoodItem[] {
+  if (profile.foodCache) {
+    return profile.foodCache.map((item) => ({
       ...item,
       name: decodeHtmlEntities(item.name),
       brand: decodeHtmlEntities(item.brand) || undefined,
       servingSize: decodeHtmlEntities(item.servingSize) || undefined,
-    });
+    }));
   }
 
+  const map = new Map<string, CachedFoodItem>();
+  for (const dateKey of Object.keys(profile.logs).sort()) {
+    for (const meal of profile.logs[dateKey].meals) {
+      for (const portion of meal.portions) {
+        const key = makeFoodCacheKey(portion);
+        if (key) map.set(key, toCachedFood(key, portion, meal.updatedAt || meal.createdAt));
+      }
+    }
+  }
   return Array.from(map.values());
 }
 

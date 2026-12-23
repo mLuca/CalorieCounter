@@ -1,10 +1,11 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { Language } from '../types/models';
 
 /**
  * Local device-only authentication convenience storage:
  *
- * 1. `DevicePrefsStorage`: stores the last signed-in username so the login screen
- *    can prefill it and focus the password input on startup.
+ * 1. `DevicePrefsStorage`: stores the last signed-in username and the last used language, so
+ *    the login screen can prefill the name, focus the password input and use that language.
  * 2. `RememberedSessionStorage`: stores a structured-cloned, non-extractable Web Crypto
  *    `CryptoKey` inside IndexedDB for Web "Remember me" auto-login without ever persisting
  *    the user's plaintext password.
@@ -14,9 +15,12 @@ export interface DevicePrefsStorage {
   getLastUsername(): string | null;
   setLastUsername(username: string): void;
   clearLastUsername(): void;
+  getLastLanguage(): Language | null;
+  setLastLanguage(language: Language): void;
 }
 
 const LAST_USERNAME_KEY = 'calorie_counter_last_username';
+const LAST_LANGUAGE_KEY = 'calorie_counter_last_language';
 
 export class LocalDevicePrefsStorage implements DevicePrefsStorage {
   getLastUsername(): string | null {
@@ -45,10 +49,30 @@ export class LocalDevicePrefsStorage implements DevicePrefsStorage {
       // Ignore storage errors
     }
   }
+
+  getLastLanguage(): Language | null {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const stored = localStorage.getItem(LAST_LANGUAGE_KEY);
+      return stored === 'de' || stored === 'en' ? stored : null;
+    } catch {
+      return null;
+    }
+  }
+
+  setLastLanguage(language: Language): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(LAST_LANGUAGE_KEY, language);
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }
 }
 
 export class MemoryDevicePrefsStorage implements DevicePrefsStorage {
   private lastUsername: string | null = null;
+  private lastLanguage: Language | null = null;
 
   getLastUsername(): string | null {
     return this.lastUsername;
@@ -60,6 +84,14 @@ export class MemoryDevicePrefsStorage implements DevicePrefsStorage {
 
   clearLastUsername(): void {
     this.lastUsername = null;
+  }
+
+  getLastLanguage(): Language | null {
+    return this.lastLanguage;
+  }
+
+  setLastLanguage(language: Language): void {
+    this.lastLanguage = language;
   }
 }
 

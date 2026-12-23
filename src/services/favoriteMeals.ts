@@ -43,10 +43,11 @@ export function arePortionsEquivalent(a: FoodPortion, b: FoodPortion): boolean {
 
 /**
  * Checks whether two portions describe the same food with the same nutrients, ignoring
- * how much of it was eaten.
+ * how much of it was eaten. A confirmed 0 is not the same as a missing value.
  */
 export function hasSameFoodData(a: FoodPortion, b: FoodPortion): boolean {
-  return arePortionsEquivalent({ ...a, amount: b.amount }, b);
+  const missing = (portion: FoodPortion) => [...(portion.missingNutrients ?? [])].sort().join();
+  return arePortionsEquivalent({ ...a, amount: b.amount }, b) && missing(a) === missing(b);
 }
 
 /**

@@ -4,6 +4,8 @@ import { afterEach, vi } from 'vitest';
 
 afterEach(() => {
   cleanup();
+  // Device preferences such as the last language must not carry over to the next test
+  if (typeof localStorage !== 'undefined') localStorage.clear();
 });
 
 if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {

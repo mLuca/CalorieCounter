@@ -34,6 +34,11 @@ export interface NutrientProfile {
   fats: number;
 }
 
+export type NutrientKey = keyof NutrientProfile;
+
+/** Nutrients as far as they are known; a missing key means "unknown", not 0 */
+export type NutrientValues = Partial<NutrientProfile>;
+
 export interface FoodPortion {
   id: string;
   name: string;
@@ -54,10 +59,17 @@ export interface FoodPortion {
   nutrientsPerUnit: NutrientProfile;
   /** Optional serving/portion description from Open Food Facts (e.g., "1 Riegel (45 g)") */
   servingSize?: string;
+  /** Nutrients without a known value. They count as 0 in `nutrientsPerUnit`. */
+  missingNutrients?: NutrientKey[];
+  // The fields below only exist while the food is linked to a database product (`barcode`)
+  /** Product name in Open Food Facts, to recognize foods the user has renamed */
+  dbName?: string;
+  /** True when the user changed or completed the database nutrients. Absent on older entries. */
+  hasCustomNutrients?: boolean;
   /** Original per-100g values from Open Food Facts for lossless switching back from Portion */
-  dbNutrientsPer100g?: NutrientProfile;
+  dbNutrientsPer100g?: NutrientValues;
   /** Original per-portion values from Open Food Facts when available */
-  dbNutrientsPerPortion?: NutrientProfile;
+  dbNutrientsPerPortion?: NutrientValues;
 }
 
 export interface Meal {
@@ -109,8 +121,11 @@ export interface CachedFoodItem {
   unit: WeightUnit;
   nutrientsPerUnit: NutrientProfile;
   servingSize?: string;
-  dbNutrientsPer100g?: NutrientProfile;
-  dbNutrientsPerPortion?: NutrientProfile;
+  missingNutrients?: NutrientKey[];
+  dbName?: string;
+  hasCustomNutrients?: boolean;
+  dbNutrientsPer100g?: NutrientValues;
+  dbNutrientsPerPortion?: NutrientValues;
   updatedAt: string;
 }
 
