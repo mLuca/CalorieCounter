@@ -34,7 +34,7 @@ const de = {
   staleSession: {
     title: 'Bitte erneut anmelden',
     message:
-      'Dieses Profil wurde an anderer Stelle geändert oder gelöscht, zum Beispiel in einem anderen Browser-Tab. Deine letzte Änderung hier konnte nicht gespeichert werden.',
+      'Dieses Profil wurde an anderer Stelle geändert oder gelöscht, zum Beispiel in einem anderen Browser-Tab. Falls du hier gerade etwas geändert hast, konnte das nicht gespeichert werden.',
     signIn: 'Zur Anmeldung',
   },
   auth: {
@@ -50,7 +50,9 @@ const de = {
     usernameLabel: 'Benutzername',
     usernamePlaceholder: 'z. B. Max',
     passwordLabel: 'Passwort',
-    passwordPlaceholder: 'Mindestens 4 Zeichen',
+    passwordPlaceholder: 'Mindestens {{min}} Zeichen',
+    passwordHint:
+      'Am sichersten ist eine Folge aus mindestens vier zufälligen Wörtern. Ohne Passwort kann niemand deine Daten öffnen, auch du nicht.',
     confirmPasswordLabel: 'Passwort bestätigen',
     confirmPasswordPlaceholder: 'Passwort wiederholen',
     createButton: 'Profil erstellen',
@@ -74,8 +76,8 @@ const de = {
     profilesStored_other: '{{count}} verschlüsselte Profile auf diesem Gerät',
     encryptionNote: 'Alle Profildaten, Einstellungen und Einträge werden lokal mit AES-256-GCM verschlüsselt gespeichert.',
     errors: {
-      usernameTooShort: 'Der Benutzername muss mindestens 2 Zeichen lang sein.',
-      passwordTooShort: 'Das Passwort muss mindestens 4 Zeichen lang sein.',
+      usernameTooShort: 'Der Benutzername muss mindestens {{min}} Zeichen lang sein.',
+      passwordTooShort: 'Das Passwort muss mindestens {{min}} Zeichen lang sein.',
       passwordMismatch: 'Die Passwörter stimmen nicht überein.',
       usernameTaken: 'Dieser Benutzername existiert bereits.',
       invalidCredentials: 'Benutzername oder Passwort ist falsch.',

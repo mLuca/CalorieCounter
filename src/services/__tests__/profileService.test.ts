@@ -33,8 +33,8 @@ describe('ProfileService (encrypted multi-user storage)', () => {
     const storage = new MemoryStorageAdapter();
     const service = new ProfileService(storage, FAST_ITERATIONS);
 
-    await expect(service.createProfile('a', '1234')).rejects.toBeInstanceOf(ValidationError);
-    await expect(service.createProfile('Anna', '123')).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.createProfile('a', '12345678')).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.createProfile('Anna', '1234567')).rejects.toBeInstanceOf(ValidationError);
 
     await service.createProfile('Anna', 'pass1234');
     await expect(service.createProfile('  anna ', 'otherpass')).rejects.toBeInstanceOf(
@@ -47,7 +47,7 @@ describe('ProfileService (encrypted multi-user storage)', () => {
     const service = new ProfileService(storage, FAST_ITERATIONS);
 
     const aliceSession = await service.createProfile('Alice', 'alice-pw');
-    const bobSession = await service.createProfile('Bob', 'bob-pw');
+    const bobSession = await service.createProfile('Bob', 'bob-secret');
 
     // Save distinct history for Alice
     await service.saveSession(aliceSession, {
@@ -76,7 +76,7 @@ describe('ProfileService (encrypted multi-user storage)', () => {
     });
 
     // Wrong password rejected
-    await expect(service.authenticate('Alice', 'bob-pw')).rejects.toBeInstanceOf(
+    await expect(service.authenticate('Alice', 'bob-secret')).rejects.toBeInstanceOf(
       InvalidCredentialsError,
     );
     await expect(service.authenticate('Unknown', 'alice-pw')).rejects.toBeInstanceOf(
@@ -90,7 +90,7 @@ describe('ProfileService (encrypted multi-user storage)', () => {
     expect(reloadedAlice.profile.logs['2026-11-27'].meals[0].name).toBe('Alice Salad');
 
     // Switching to Bob restores Bob's own isolated profile
-    const reloadedBob = await service.authenticate('Bob', 'bob-pw');
+    const reloadedBob = await service.authenticate('Bob', 'bob-secret');
     expect(reloadedBob.profile.preferences.dailyCalorieLimit).toBe(2600);
     expect(reloadedBob.profile.preferences.theme).toBe('dark');
     expect(reloadedBob.profile.logs['2026-11-27']).toBeUndefined();

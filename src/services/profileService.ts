@@ -40,7 +40,11 @@ export class ValidationError extends Error {
 }
 
 export const MIN_USERNAME_LENGTH = 2;
-const MIN_PASSWORD_LENGTH = 4;
+/**
+ * Only for new passwords. Shorter ones from earlier versions keep working everywhere, so this
+ * must never be checked for a password that is only entered to open something.
+ */
+export const MIN_PASSWORD_LENGTH = 8;
 
 /** Returns the trimmed username, or throws `ValidationError` if it is too short. */
 export function requireValidUsername(rawUsername: string): string {

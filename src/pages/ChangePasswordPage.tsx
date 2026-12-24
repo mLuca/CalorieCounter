@@ -8,7 +8,7 @@ import { PasswordField } from '../components/PasswordField';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { useBackupSaver } from '../hooks/useBackupSaver';
 import { InvalidCredentialsError } from '../services/crypto';
-import { ValidationError, requireValidPassword } from '../services/profileService';
+import { MIN_PASSWORD_LENGTH, ValidationError, requireValidPassword } from '../services/profileService';
 import { StaleSessionError } from '../services/storage/StorageAdapter';
 
 const PRIMARY_BUTTON_CLASS =
@@ -59,7 +59,7 @@ export function ChangePasswordPage() {
       setOfferBiometrics(biometricsRemoved);
     } catch (err) {
       if (err instanceof InvalidCredentialsError) fail(t('password.wrongCurrent'));
-      else if (err instanceof ValidationError) fail(t('auth.errors.passwordTooShort'));
+      else if (err instanceof ValidationError) fail(t('auth.errors.passwordTooShort', { min: MIN_PASSWORD_LENGTH }));
       // `StaleSessionDialog` already explains an outdated session
       else if (!(err instanceof StaleSessionError)) fail(t('password.failed'));
     } finally {
@@ -114,6 +114,8 @@ export function ChangePasswordPage() {
             value={newPassword}
             onChange={setNewPassword}
             autoComplete="new-password"
+            placeholder={t('auth.passwordPlaceholder', { min: MIN_PASSWORD_LENGTH })}
+            hint={t('auth.passwordHint')}
           />
           <PasswordField
             label={t('password.confirmLabel')}

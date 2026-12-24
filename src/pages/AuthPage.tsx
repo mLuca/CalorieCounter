@@ -14,7 +14,12 @@ import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { InvalidCredentialsError } from '../services/crypto';
-import { UsernameTakenError, ValidationError } from '../services/profileService';
+import {
+  MIN_PASSWORD_LENGTH,
+  MIN_USERNAME_LENGTH,
+  UsernameTakenError,
+  ValidationError,
+} from '../services/profileService';
 import { toDateKey } from '../utils/dates';
 
 /** Looking up a user hashes the name against every profile, so wait for a pause in typing */
@@ -227,13 +232,13 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
     setError(null);
 
     if (activeMode === 'create') {
-      if (username.trim().length < 2) {
-        setError(t('auth.errors.usernameTooShort'));
+      if (username.trim().length < MIN_USERNAME_LENGTH) {
+        setError(t('auth.errors.usernameTooShort', { min: MIN_USERNAME_LENGTH }));
         playSound('error');
         return;
       }
-      if (password.length < 4) {
-        setError(t('auth.errors.passwordTooShort'));
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        setError(t('auth.errors.passwordTooShort', { min: MIN_PASSWORD_LENGTH }));
         playSound('error');
         return;
       }
@@ -270,9 +275,9 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
       } else if (err instanceof InvalidCredentialsError) {
         setError(t('auth.errors.invalidCredentials'));
       } else if (err instanceof ValidationError && err.message === 'USERNAME_TOO_SHORT') {
-        setError(t('auth.errors.usernameTooShort'));
+        setError(t('auth.errors.usernameTooShort', { min: MIN_USERNAME_LENGTH }));
       } else if (err instanceof ValidationError && err.message === 'PASSWORD_TOO_SHORT') {
-        setError(t('auth.errors.passwordTooShort'));
+        setError(t('auth.errors.passwordTooShort', { min: MIN_PASSWORD_LENGTH }));
       } else {
         setError(t('auth.errors.generic'));
       }
@@ -430,10 +435,25 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={t('auth.passwordPlaceholder')}
+                  // No length hint at sign-in: passwords from earlier versions may be shorter
+                  placeholder={
+                    activeMode === 'create'
+                      ? t('auth.passwordPlaceholder', { min: MIN_PASSWORD_LENGTH })
+                      : undefined
+                  }
+                  aria-describedby={activeMode === 'create' ? 'auth-password-hint' : undefined}
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
+
+              {activeMode === 'create' && (
+                <p
+                  id="auth-password-hint"
+                  className="-mt-2 text-xs text-slate-500 dark:text-slate-400"
+                >
+                  {t('auth.passwordHint')}
+                </p>
+              )}
 
               {activeMode === 'create' && (
                 <div>

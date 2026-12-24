@@ -33,7 +33,7 @@ const en = {
   staleSession: {
     title: 'Please sign in again',
     message:
-      'This profile was changed or deleted somewhere else, for example in another browser tab. Your last change here could not be saved.',
+      'This profile was changed or deleted somewhere else, for example in another browser tab. If you were just changing something here, it could not be saved.',
     signIn: 'Go to sign-in',
   },
   auth: {
@@ -49,7 +49,9 @@ const en = {
     usernameLabel: 'Username',
     usernamePlaceholder: 'e.g. Alex',
     passwordLabel: 'Password',
-    passwordPlaceholder: 'At least 4 characters',
+    passwordPlaceholder: 'At least {{min}} characters',
+    passwordHint:
+      'A sequence of at least four random words is safest. Nobody can open your data without the password, not even you.',
     confirmPasswordLabel: 'Confirm Password',
     confirmPasswordPlaceholder: 'Repeat password',
     createButton: 'Create Profile',
@@ -73,8 +75,8 @@ const en = {
     profilesStored_other: '{{count}} encrypted profiles on this device',
     encryptionNote: 'All profile data, preferences, and meal history are stored encrypted locally with AES-256-GCM.',
     errors: {
-      usernameTooShort: 'Username must be at least 2 characters long.',
-      passwordTooShort: 'Password must be at least 4 characters long.',
+      usernameTooShort: 'Username must be at least {{min}} characters long.',
+      passwordTooShort: 'Password must be at least {{min}} characters long.',
       passwordMismatch: 'Passwords do not match.',
       usernameTaken: 'This username already exists.',
       invalidCredentials: 'Invalid username or password.',

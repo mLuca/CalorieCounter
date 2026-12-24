@@ -15,6 +15,7 @@ import {
   MemoryRememberedSessionStorage,
 } from '../../services/sessionStorage';
 import { ProfileService } from '../../services/profileService';
+import { setEarlierPassword } from '../../test/mountSeeded';
 import { MemoryStorageAdapter } from '../../services/storage/StorageAdapter';
 
 const FIXED_TODAY = new Date(2026, 10, 28);
@@ -289,10 +290,10 @@ describe('Login, Remember Me (Web), and Biometrics (Android) flows', () => {
       expect(screen.getByLabelText(/benutzername|username/i)).toBeInTheDocument();
     });
     await user.type(screen.getByLabelText(/benutzername|username/i), 'Mia');
-    await user.type(screen.getByLabelText(/^passwort$|^password$/i), 'mia1234');
+    await user.type(screen.getByLabelText(/^passwort$|^password$/i), 'mia12345');
     await user.type(
       screen.getByLabelText(/passwort bestätigen|confirm password/i),
-      'mia1234',
+      'mia12345',
     );
     await user.click(screen.getByRole('button', { name: /profil erstellen|create profile/i }));
     await screen.findByRole('dialog');
@@ -310,10 +311,10 @@ describe('Login, Remember Me (Web), and Biometrics (Android) flows', () => {
     await user.click(screen.getByRole('button', { name: /benutzer wechseln|switch user/i }));
     await user.click(screen.getByRole('button', { name: /neues profil|new profile/i }));
     await user.type(screen.getByLabelText(/benutzername|username/i), 'Ben');
-    await user.type(screen.getByLabelText(/^passwort$|^password$/i), 'ben1234');
+    await user.type(screen.getByLabelText(/^passwort$|^password$/i), 'ben12345');
     await user.type(
       screen.getByLabelText(/passwort bestätigen|confirm password/i),
-      'ben1234',
+      'ben12345',
     );
     await user.click(screen.getByRole('button', { name: /profil erstellen|create profile/i }));
     await screen.findByRole('dialog');
@@ -386,6 +387,35 @@ describe('Login, Remember Me (Web), and Biometrics (Android) flows', () => {
     expect(lookup).toHaveBeenCalledTimes(2);
     expect(lookup).toHaveBeenLastCalledWith('Anna');
     lookup.mockRestore();
+  });
+
+  it('asks for a longer password only for a new profile', async () => {
+    const user = userEvent.setup();
+    const storage = new MemoryStorageAdapter();
+    const service = new ProfileService(storage, 1_000);
+    const created = await service.createProfile('Anna', 'anna1234');
+    await setEarlierPassword(service, created, '1234');
+    mountApp({ storage });
+
+    await user.click(await screen.findByRole('button', { name: 'Neues Profil' }));
+    expect(screen.getByLabelText('Passwort')).toHaveAttribute(
+      'placeholder',
+      'Mindestens 8 Zeichen',
+    );
+    await user.type(screen.getByLabelText('Benutzername'), 'Bob');
+    await user.type(screen.getByLabelText('Passwort'), '1234567');
+    await user.type(screen.getByLabelText('Passwort bestätigen'), '1234567');
+    await user.click(screen.getByRole('button', { name: 'Profil erstellen' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('mindestens 8 Zeichen');
+
+    await user.click(screen.getByRole('button', { name: 'Anmelden' }));
+    expect(screen.getByLabelText('Passwort')).not.toHaveAttribute('placeholder');
+    await user.clear(screen.getByLabelText('Benutzername'));
+    await user.type(screen.getByLabelText('Benutzername'), 'Anna');
+    await user.clear(screen.getByLabelText('Passwort'));
+    await user.type(screen.getByLabelText('Passwort'), '1234');
+    await user.click(screen.getByRole('button', { name: 'Entsperren' }));
+    expect(await screen.findByTestId('daily-calories-consumed')).toBeInTheDocument();
   });
 
   it('does not refill the last user when creating another profile', async () => {

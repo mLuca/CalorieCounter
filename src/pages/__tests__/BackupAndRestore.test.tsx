@@ -14,6 +14,7 @@ import {
   makeMeal,
   makePortion,
   mountSeeded,
+  setEarlierPassword,
   type MountSeededOptions,
 } from '../../test/mountSeeded';
 
@@ -71,6 +72,23 @@ async function foreignBackup(username: string, password = PASSWORD, meal = 'Fore
   const created = await service.createProfile(username, password);
   return createBackup({ ...created, profile: { ...created.profile, ...dayWith(meal) } }, '1.1.0');
 }
+
+describe('a backup with a password that is too short today', () => {
+  it('can still be restored and used to sign in', async () => {
+    const user = userEvent.setup();
+    const service = new ProfileService(new MemoryStorageAdapter(), 1_000);
+    const created = await service.createProfile('Erika', PASSWORD);
+    const old = await setEarlierPassword(service, created, '1234');
+    const contents = await createBackup({ ...old, profile: { ...old.profile, ...dayWith('Old') } }, '1.0.0');
+
+    const view = await mountSettings();
+    await user.click(screen.getByRole('button', { name: 'Abmelden / Sperren' }));
+    await screen.findByLabelText('Benutzername');
+    await openRestore(user, contents, '1234');
+    expect(await screen.findByText('Old')).toBeInTheDocument();
+    await expect(view.service.authenticate('Erika', '1234')).resolves.toBeDefined();
+  });
+});
 
 describe('saving a backup', () => {
   it('includes the latest edits under a file name with the local date', async () => {

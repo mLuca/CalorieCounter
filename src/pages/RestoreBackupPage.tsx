@@ -15,6 +15,7 @@ import {
 import { BackupFormatError, type BackupFile } from '../services/backup';
 import { InvalidCredentialsError } from '../services/crypto';
 import {
+  MIN_USERNAME_LENGTH,
   UsernameTakenError,
   ValidationError,
   requireValidUsername,
@@ -74,7 +75,9 @@ export function RestoreBackupPage() {
     if (err instanceof BackupFormatError) return t(`restore.errors.${err.reason}`);
     if (err instanceof InvalidCredentialsError) return t('restore.errors.wrongPassword');
     if (err instanceof UsernameTakenError) return t('auth.errors.usernameTaken');
-    if (err instanceof ValidationError) return t('auth.errors.usernameTooShort');
+    if (err instanceof ValidationError) {
+      return t('auth.errors.usernameTooShort', { min: MIN_USERNAME_LENGTH });
+    }
     if (hasChangedMeanwhile(err)) return t('restore.errors.changedMeanwhile');
     return t('restore.errors.generic');
   };

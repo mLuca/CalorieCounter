@@ -58,7 +58,7 @@ describe('changing the password', () => {
     ['a wrong current password', ['wrong'], 'Das aktuelle Passwort ist falsch.'],
     ['different new passwords', [PASSWORD, 'abcd', 'abce'], 'Die Passwörter stimmen nicht überein.'],
     // Reported first, because checking the current password takes a while
-    ['a new password that is too short', ['wrong', 'abc'], /mindestens 4 Zeichen/],
+    ['a new password that is too short', ['wrong', '1234567'], /mindestens 8 Zeichen/],
   ] as const)('refuses %s', async (_label, args, message) => {
     const user = userEvent.setup();
     const { service, storage } = await mountSeeded({ path: '/settings/password' });

@@ -4,7 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import '../i18n';
 import { AppRoutes } from '../App';
 import { AppProvider, type AppProviderProps } from '../context/AppContext';
-import { ProfileService } from '../services/profileService';
+import { createSalt, deriveEncryptionKey } from '../services/crypto';
+import { ProfileService, type UnlockedSession } from '../services/profileService';
 import {
   MemoryDevicePrefsStorage,
   MemoryRememberedSessionStorage,
@@ -65,6 +66,17 @@ export class ControllableStorage extends MemoryStorageAdapter {
 export async function changePasswordElsewhere(service: ProfileService, newPassword: string) {
   const session = await service.authenticate(USERNAME, PASSWORD);
   return service.saveWithKey(session, await service.createPasswordKey(newPassword));
+}
+
+/** Gives a profile a password that was allowed in an earlier version, e.g. a very short one */
+export async function setEarlierPassword(
+  service: ProfileService,
+  session: UnlockedSession,
+  password: string,
+) {
+  const keySalt = createSalt();
+  const key = await deriveEncryptionKey(password, keySalt, FAST_ITERATIONS);
+  return service.saveWithKey(session, { key, keySalt, iterations: FAST_ITERATIONS });
 }
 
 export function makePortion(id: string, name: string, calories: number): FoodPortion {
