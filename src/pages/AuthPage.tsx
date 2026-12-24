@@ -256,10 +256,10 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
           return;
         }
       } else {
-        const signedIn = await login(username, password, {
+        const { signedIn, offersBiometrics } = await login(username, password, {
           rememberMe: !isAndroidApp && rememberMe,
         });
-        if (!signedIn) return;
+        if (!signedIn || offersBiometrics) return;
       }
       playSound('save');
       navigate(`/day/${toDateKey(today)}`, { replace: true });
@@ -540,12 +540,16 @@ export function AuthPage({ switchMode = false }: AuthPageProps) {
         </div>
       </div>
 
-      {/* Post-registration Android biometric enrollment dialog */}
+      {/* Android: offers biometric login for a new profile, or again after a key upgrade */}
       <ConfirmDialog
-        open={pendingBiometricSetup}
+        open={pendingBiometricSetup !== null}
         destructive={false}
         title={t('auth.biometricSetupTitle')}
-        message={t('auth.biometricSetupMessage')}
+        message={t(
+          pendingBiometricSetup === 'strongerKey'
+            ? 'auth.biometricRenewMessage'
+            : 'auth.biometricSetupMessage',
+        )}
         confirmLabel={t('auth.biometricSetupEnable')}
         cancelLabel={t('auth.biometricSetupSkip')}
         onConfirm={() => void handleBiometricSetupDecision(true)}

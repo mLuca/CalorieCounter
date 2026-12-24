@@ -63,6 +63,8 @@ const en = {
     biometricSetupTitle: 'Enable biometric login?',
     biometricSetupMessage:
       'Would you like to use fingerprint or face recognition to sign in next time on this device?',
+    biometricRenewMessage:
+      'Your profile is now better protected against guessing the password. This renewed its key, so biometric login has to be set up once more.',
     biometricSetupEnable: 'Enable',
     biometricSetupSkip: 'Not now',
     biometricEnrollTitle: 'Set up biometric login',

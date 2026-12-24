@@ -98,6 +98,9 @@ export interface OpenedBackup {
   conflict: RestoreConflict;
 }
 
+/** Why biometric login is offered right after signing in */
+export type BiometricSetupReason = 'newProfile' | 'strongerKey';
+
 export type RestoreChoice =
   | { mode: 'add' }
   | { mode: 'replace'; version: ProfileVersion }
@@ -115,12 +118,19 @@ export interface AppContextValue {
   isAndroidApp: boolean;
   biometricAvailable: boolean;
   biometricEnabledForCurrentUser: boolean;
-  pendingBiometricSetup: boolean;
+  pendingBiometricSetup: BiometricSetupReason | null;
   shouldAutoPromptBiometric: boolean;
   /** Resolves to `false` when the user chose to stay because of unsaved changes */
   createProfile: (username: string, password: string, options?: AuthOptions) => Promise<boolean>;
-  /** Resolves to `false` when the user chose to stay because of unsaved changes */
-  login: (username: string, password: string, options?: AuthOptions) => Promise<boolean>;
+  /**
+   * `signedIn` is `false` when the user chose to stay because of unsaved changes. With
+   * `offersBiometrics`, `pendingBiometricSetup` has to be answered before going on.
+   */
+  login: (
+    username: string,
+    password: string,
+    options?: AuthOptions,
+  ) => Promise<{ signedIn: boolean; offersBiometrics: boolean }>;
   /** Resolves to `false` when the user chose to stay because of unsaved changes */
   logout: () => Promise<boolean>;
   completeBiometricSetup: (enable: boolean) => Promise<void>;
@@ -309,7 +319,8 @@ export function AppProvider({
   );
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricEnabledForCurrentUser, setBiometricEnabledForCurrentUser] = useState(false);
-  const [pendingBiometricSetup, setPendingBiometricSetup] = useState(false);
+  const [pendingBiometricSetup, setPendingBiometricSetup] =
+    useState<BiometricSetupReason | null>(null);
   const [shouldAutoPromptBiometric, setShouldAutoPromptBiometric] = useState(true);
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [exitToastFading, setExitToastFading] = useState(false);
@@ -553,7 +564,7 @@ export function AppProvider({
         }
       } else if (biometricAvailable) {
         // Ask the newly registered Android user whether they want biometric login
-        setPendingBiometricSetup(true);
+        setPendingBiometricSetup('newProfile');
       }
 
       await refreshProfileCount();
@@ -574,10 +585,29 @@ export function AppProvider({
 
   const login = useCallback(
     async (username: string, password: string, options?: AuthOptions) => {
-      if (!(await prepareToLeaveSession('switchUser'))) return false;
-      const authenticated = await profileService.authenticate(username, password);
+      if (!(await prepareToLeaveSession('switchUser'))) {
+        return { signedIn: false, offersBiometrics: false };
+      }
+      const { session: authenticated, keyUpgraded } = await profileService.signIn(
+        username,
+        password,
+      );
+      const { id } = authenticated.profile;
+      if (keyUpgraded) tabSync.notifyChanged(id);
+
+      let enrolled = isAndroidApp && (await biometricService.hasEnrollment(id));
+      let offersBiometrics = false;
+      if (enrolled && keyUpgraded) {
+        // The enrollment holds the old key
+        await biometricService.unenroll(id);
+        enrolled = false;
+        offersBiometrics = biometricAvailable;
+      }
+
+      // Set together with the session, so the sign-in page stays open for the offer
       replaceSession(authenticated);
-      setPendingBiometricSetup(false);
+      setPendingBiometricSetup(offersBiometrics ? 'strongerKey' : null);
+      setBiometricEnabledForCurrentUser(enrolled);
 
       devicePrefs.setLastUsername(authenticated.profile.username);
       setLastUsername(authenticated.profile.username);
@@ -591,23 +621,21 @@ export function AppProvider({
         } else {
           await rememberedStorage.clear();
         }
-        setBiometricEnabledForCurrentUser(false);
-      } else {
-        const enrolled = await biometricService.hasEnrollment(authenticated.profile.id);
-        setBiometricEnabledForCurrentUser(enrolled);
       }
 
       await refreshProfileCount();
-      return true;
+      return { signedIn: true, offersBiometrics };
     },
     [
       prepareToLeaveSession,
       replaceSession,
       profileService,
+      tabSync,
       devicePrefs,
       isAndroidApp,
       rememberedStorage,
       biometricService,
+      biometricAvailable,
       refreshProfileCount,
     ],
   );
@@ -615,7 +643,7 @@ export function AppProvider({
   const logout = useCallback(async (): Promise<boolean> => {
     if (!(await prepareToLeaveSession('signOut'))) return false;
     replaceSession(null);
-    setPendingBiometricSetup(false);
+    setPendingBiometricSetup(null);
     setBiometricEnabledForCurrentUser(false);
     // Avoid immediately popping the biometric prompt again after an explicit sign-out
     setShouldAutoPromptBiometric(false);
@@ -629,7 +657,7 @@ export function AppProvider({
    */
   const leaveStaleSession = useCallback(async () => {
     replaceSession(null);
-    setPendingBiometricSetup(false);
+    setPendingBiometricSetup(null);
     setBiometricEnabledForCurrentUser(false);
     setShouldAutoPromptBiometric(false);
     setLastUsername(devicePrefs.getLastUsername());
@@ -697,7 +725,7 @@ export function AppProvider({
               );
         tabSync.notifyChanged(restored.profile.id);
         replaceSession(restored);
-        setPendingBiometricSetup(false);
+        setPendingBiometricSetup(null);
         setBiometricEnabledForCurrentUser(false);
         devicePrefs.setLastUsername(restored.profile.username);
         setLastUsername(restored.profile.username);
@@ -805,7 +833,7 @@ export function AppProvider({
           setProfileCount((count) => Math.max(0, count - 1));
         }
 
-        setPendingBiometricSetup(false);
+        setPendingBiometricSetup(null);
         setBiometricEnabledForCurrentUser(false);
         setShouldAutoPromptBiometric(false);
         // Also drops edits made meanwhile, which could not be stored anymore
@@ -855,7 +883,7 @@ export function AppProvider({
       if (enable) {
         await enableBiometricsForCurrentUser();
       }
-      setPendingBiometricSetup(false);
+      setPendingBiometricSetup(null);
     },
     [enableBiometricsForCurrentUser],
   );
@@ -903,7 +931,7 @@ export function AppProvider({
         );
         replaceSession(authenticated);
         setBiometricEnabledForCurrentUser(true);
-        setPendingBiometricSetup(false);
+        setPendingBiometricSetup(null);
         devicePrefs.setLastUsername(authenticated.profile.username);
         setLastUsername(authenticated.profile.username);
         return { success: true, cancelled: false };

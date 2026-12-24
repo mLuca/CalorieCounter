@@ -6,7 +6,15 @@ import type { UserProfileData } from '../types/models';
  * and Node/Vitest without custom crypto implementations.
  */
 
-export const DEFAULT_PBKDF2_ITERATIONS = 150_000;
+/** Cost of deriving a key from a password, as recommended by OWASP for PBKDF2-HMAC-SHA256 */
+export const DEFAULT_PBKDF2_ITERATIONS = 600_000;
+
+/**
+ * Cost of a username hash. Lower than for passwords, because looking up a user has to hash the
+ * name once for every profile on the device, and the hash does not help to decrypt anything.
+ */
+export const USERNAME_HASH_ITERATIONS = 150_000;
+
 const SALT_BYTE_LENGTH = 16;
 const IV_BYTE_LENGTH = 12;
 
@@ -83,7 +91,7 @@ export function generateId(): string {
 export async function hashUsername(
   username: string,
   saltBase64?: string,
-  iterations = DEFAULT_PBKDF2_ITERATIONS,
+  iterations = USERNAME_HASH_ITERATIONS,
 ): Promise<{ hash: string; salt: string }> {
   const cryptoApi = getCrypto();
   const salt = saltBase64 ?? generateRandomBase64(SALT_BYTE_LENGTH);

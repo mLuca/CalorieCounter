@@ -64,6 +64,8 @@ const de = {
     biometricSetupTitle: 'Biometrische Anmeldung aktivieren?',
     biometricSetupMessage:
       'Möchtest du dich in Zukunft auf diesem Gerät per Fingerabdruck oder Gesichtserkennung anmelden?',
+    biometricRenewMessage:
+      'Dein Profil ist jetzt besser gegen das Erraten des Passworts geschützt. Dafür wurde der Schlüssel erneuert, und die biometrische Anmeldung muss einmalig neu eingerichtet werden.',
     biometricSetupEnable: 'Aktivieren',
     biometricSetupSkip: 'Überspringen',
     biometricEnrollTitle: 'Biometrische Anmeldung einrichten',

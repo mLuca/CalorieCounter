@@ -158,8 +158,10 @@ export interface EncryptedProfileRecord {
   keySalt: string;
   /** Base64 12-byte random IV regenerated on every single save */
   iv: string;
-  /** PBKDF2 iteration count stored alongside ciphertext for forward-compatible upgrades */
+  /** PBKDF2 iteration count of the encryption key, which is raised at the next sign-in */
   iterations: number;
+  /** PBKDF2 iteration count of `usernameHash`. Absent on older records: same as `iterations` */
+  usernameIterations?: number;
   /** Base64 AES-256-GCM ciphertext + auth tag of JSON-encoded `UserProfileData` */
   ciphertext: string;
   updatedAt: string;
