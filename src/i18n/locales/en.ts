@@ -255,6 +255,13 @@ const en = {
     themeLight: 'Light',
     themeDark: 'Dark',
     themeSystem: 'System',
+    autoLockLabel: 'Lock automatically',
+    autoLockDescription:
+      'Locks your profile when you have not used the app for this long. You then need your password or biometrics. Entries you have not applied are lost.',
+    autoLockDescriptionWeb:
+      'Locks your profile when you have not used the page for this long. You then need your password, even with “Remember me”. Entries you have not applied are lost.',
+    autoLockOff: 'Off',
+    autoLockMinutes: '{{minutes}} min',
     soundLabel: 'Sound effects',
     soundDescription: 'Play subtle audio cues when scanning, saving, or deleting',
     biometricLabel: 'Biometric login',

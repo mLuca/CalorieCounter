@@ -13,6 +13,8 @@ Local-first, AES-256-GCM encrypted calorie and macronutrient tracker designed fo
 - **Food Portion Editor**: Supports `100g` (default), `cup` (`Tasse`), `table spoon` (`Esslöffel`), and `Portion`, with live macro totals and marked missing nutrients. Changes are saved with **Apply**; going back discards them.
 - **Visual Calendar**: Month/year navigation restricted to present or past dates, clickable year dropdown, color-coded days (green = within limit, red = over limit, unmarked = no entries).
 - **Biometric Unlock (Android)**: Optional sign-in with fingerprint or face recognition.
+- **Automatic Lock**: Optionally locks the profile after 5, 15 or 60 minutes without use.
+- **Several Browser Tabs**: Changes in one tab appear in the others, and simultaneous edits are merged.
 - **Preferences**: Daily calorie limit, German / English (`i18next`), Light / Dark / System theme, and toggleable synthesized sound effects.
 
 ## Development & Testing

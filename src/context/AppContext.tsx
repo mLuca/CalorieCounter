@@ -54,6 +54,7 @@ import { ExitBackToast } from '../components/ExitBackToast';
 import { SaveErrorBanner } from '../components/SaveErrorBanner';
 import { StaleSessionDialog } from '../components/StaleSessionDialog';
 import { UnsavedChangesDialog, type LeaveReason } from '../components/UnsavedChangesDialog';
+import { useAutoLock } from '../hooks/useAutoLock';
 import { useLatestRef } from '../hooks/useLatestRef';
 import { useToday } from '../hooks/useToday';
 import {
@@ -85,6 +86,7 @@ import {
   type StorageAdapter,
 } from '../services/storage/StorageAdapter';
 import { createDefaultTabSyncService, type TabSyncService } from '../services/tabSyncService';
+import { isIdleTooLong } from '../utils/autoLock';
 import { toDateKey } from '../utils/dates';
 
 export interface AuthOptions {
@@ -372,10 +374,13 @@ export function AppProvider({
   /**
    * Startup sequence:
    * 1. Check profile count, last signed-in username, and Android biometric availability.
-   * 2. In Web mode, restore a "Remember me" session from IndexedDB if present.
+   * 2. In Web mode, restore a "Remember me" session from IndexedDB if present, unless its
+   *    automatic lock would have locked it in the meantime.
    */
   useEffect(() => {
     let active = true;
+    // Read before anything can count as new activity
+    const lastActivity = devicePrefs.getLastActivity();
     void (async () => {
       try {
         const [count, bioAvail] = await Promise.all([
@@ -396,7 +401,11 @@ export function AppProvider({
                 remembered.profileId,
                 remembered.key,
               );
-              if (active) {
+              const autoLock = restored.profile.preferences.autoLockMinutes ?? 0;
+              const lastUsed = lastActivity?.profileId === remembered.profileId ? lastActivity.at : null;
+              if (autoLock > 0 && isIdleTooLong(lastUsed, autoLock)) {
+                await rememberedStorage.clear();
+              } else if (active) {
                 saveQueue.open(restored);
                 setSession(restored);
                 devicePrefs.setLastUsername(restored.profile.username);
@@ -650,6 +659,38 @@ export function AppProvider({
     void rememberedStorage.clear();
     return true;
   }, [prepareToLeaveSession, replaceSession, rememberedStorage]);
+
+  /**
+   * Locks the open profile after a time without use. Unlike signing out, this never asks
+   * anything: with changes that cannot be saved, the profile stays open and this resolves to
+   * `false`. Waits for a running password change, restore or deletion.
+   */
+  const leavePromptRef = useLatestRef(leavePrompt);
+  const lock = useCallback(async (): Promise<boolean> => {
+    const lockedId = saveQueue.session?.profile.id;
+    if (!(await saveQueue.flush())) return false;
+    // Meanwhile replaced or signed out
+    if (!lockedId || saveQueue.session?.profile.id !== lockedId) return true;
+
+    leavePromptRef.current?.resolve(false);
+    setLeavePrompt(null);
+    replaceSession(null);
+    setPendingBiometricSetup(null);
+    setBiometricEnabledForCurrentUser(false);
+    // The user did not ask for this, so make coming back as easy as opening the app
+    setShouldAutoPromptBiometric(true);
+    if (!isAndroidApp) await rememberedStorage.clear();
+    return true;
+  }, [saveQueue, leavePromptRef, replaceSession, isAndroidApp, rememberedStorage]);
+
+  useAutoLock({
+    profileId: session?.profile.id,
+    minutes: session?.profile.preferences.autoLockMinutes ?? 0,
+    saveFailed,
+    devicePrefs,
+    appNavigationService,
+    lock,
+  });
 
   /**
    * Leaves a session whose stored profile was changed or deleted elsewhere. The remembered key

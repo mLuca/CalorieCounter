@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ProfileService } from '../profileService';
 import {
+  LocalDevicePrefsStorage,
   MemoryDevicePrefsStorage,
   MemoryRememberedSessionStorage,
 } from '../sessionStorage';
@@ -21,6 +22,19 @@ describe('Remembered web session & last signed-in user storage', () => {
 
     prefs.clearLastUsername();
     expect(prefs.getLastUsername()).toBeNull();
+  });
+
+  it('stores the last use of a profile and treats damaged data as unknown', () => {
+    const prefs = new LocalDevicePrefsStorage();
+    expect(prefs.getLastActivity()).toBeNull();
+    prefs.setLastActivity({ profileId: 'p1', at: 1_000 });
+    expect(new LocalDevicePrefsStorage().getLastActivity()).toEqual({ profileId: 'p1', at: 1_000 });
+
+    const key = localStorage.key(0)!;
+    for (const damaged of ['{', '5', '{"profileId":"p1"}', '{"profileId":"p1","at":"1000"}']) {
+      localStorage.setItem(key, damaged);
+      expect(prefs.getLastActivity()).toBeNull();
+    }
   });
 
   it('restores an encrypted profile directly using a stored CryptoKey (Remember me) without storing plaintext passwords', async () => {

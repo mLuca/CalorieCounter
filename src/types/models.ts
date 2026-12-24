@@ -12,6 +12,10 @@ export type Language = 'de' | 'en';
 
 export type WeightUnit = '100g' | 'cup' | 'tbsp' | 'portion';
 
+/** Minutes without use after which a profile is locked; 0 means never */
+export const AUTO_LOCK_OPTIONS = [0, 5, 15, 60] as const;
+export type AutoLockMinutes = (typeof AUTO_LOCK_OPTIONS)[number];
+
 export interface UserPreferences {
   /** Target daily calorie intake in kcal */
   dailyCalorieLimit: number;
@@ -21,6 +25,8 @@ export interface UserPreferences {
   theme: ThemeMode;
   /** Toggle synthesized UI feedback sounds */
   soundEnabled: boolean;
+  /** Absent on older profiles: off */
+  autoLockMinutes?: AutoLockMinutes;
 }
 
 export interface NutrientProfile {

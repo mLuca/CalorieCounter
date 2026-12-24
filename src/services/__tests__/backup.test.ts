@@ -219,6 +219,17 @@ describe('profile check', () => {
   });
 
   it.each([
+    [undefined, undefined],
+    [15, 15],
+    [7, 0],
+    ['15', 0],
+  ])('turns an automatic lock of %s into %s minutes', (autoLockMinutes, expected) => {
+    const preferences = { ...oldProfile.preferences, autoLockMinutes };
+    const parsed = parseProfileData({ ...oldProfile, preferences });
+    expect(parsed?.preferences.autoLockMinutes).toBe(expected);
+  });
+
+  it.each([
     ['a day that is no date', { logs: { yesterday: { date: 'yesterday', meals: [] } } }],
     ['a meal without foods', { logs: { '2026-11-01': { date: '2026-11-01', meals: [{}] } } }],
     ['no username', { username: '' }],

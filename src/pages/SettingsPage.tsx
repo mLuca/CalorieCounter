@@ -5,6 +5,7 @@ import {
   Download,
   Fingerprint,
   KeyRound,
+  Lock,
   LogOut,
   Monitor,
   Moon,
@@ -21,8 +22,10 @@ import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { useBackupSaver } from '../hooks/useBackupSaver';
 import { useLatestRef } from '../hooks/useLatestRef';
 import {
+  AUTO_LOCK_OPTIONS,
   MAX_CALORIE_LIMIT,
   MIN_CALORIE_LIMIT,
+  type AutoLockMinutes,
   type Language,
   type ThemeMode,
 } from '../types/models';
@@ -39,6 +42,7 @@ const SECONDARY_BUTTON_CLASS =
  * - Language (German / English)
  * - Theme (Light / Dark / System)
  * - Sound effects on/off
+ * - Automatic lock after a time without use
  * Plus switching user profiles, locking the active encrypted session, and backups.
  */
 export function SettingsPage() {
@@ -102,7 +106,7 @@ export function SettingsPage() {
 
   if (!profile) return null;
 
-  const { language, theme, soundEnabled } = profile.preferences;
+  const { language, theme, soundEnabled, autoLockMinutes = 0 } = profile.preferences;
 
   const handleLanguageChange = (nextLang: Language) => {
     playSound('click');
@@ -112,6 +116,11 @@ export function SettingsPage() {
   const handleThemeChange = (nextTheme: ThemeMode) => {
     playSound('click');
     void updatePreferences({ theme: nextTheme });
+  };
+
+  const handleAutoLockChange = (minutes: AutoLockMinutes) => {
+    playSound('click');
+    void updatePreferences({ autoLockMinutes: minutes });
   };
 
   const handleSoundToggle = () => {
@@ -295,6 +304,47 @@ export function SettingsPage() {
               >
                 <Icon className="h-4 w-4" />
                 {label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Automatic lock */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-start gap-3">
+            <Lock className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                {t('settings.autoLockLabel')}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {t(
+                  isAndroidApp ? 'settings.autoLockDescription' : 'settings.autoLockDescriptionWeb',
+                )}
+              </p>
+            </div>
+          </div>
+          <div
+            className="mt-2.5 grid grid-cols-4 gap-2"
+            role="radiogroup"
+            aria-label={t('settings.autoLockLabel')}
+          >
+            {AUTO_LOCK_OPTIONS.map((minutes) => (
+              <button
+                key={minutes}
+                type="button"
+                role="radio"
+                aria-checked={autoLockMinutes === minutes}
+                onClick={() => handleAutoLockChange(minutes)}
+                className={`rounded-xl border py-2.5 text-sm font-medium transition ${
+                  autoLockMinutes === minutes
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                    : 'border-slate-200 text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {minutes === 0
+                  ? t('settings.autoLockOff')
+                  : t('settings.autoLockMinutes', { minutes })}
               </button>
             ))}
           </div>

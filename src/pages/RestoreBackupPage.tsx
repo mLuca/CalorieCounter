@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -60,6 +60,13 @@ export function RestoreBackupPage() {
   const [offerBiometrics, setOfferBiometrics] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Locked while this page was open: do not leave a decrypted backup behind
+  const signedInRef = useRef(false);
+  useEffect(() => {
+    if (session) signedInRef.current = true;
+    else if (signedInRef.current) navigate('/auth', { replace: true });
+  }, [session, navigate]);
 
   const handleBack = () => {
     // Leaving now could not stop the restore anymore

@@ -256,6 +256,13 @@ const de = {
     themeLight: 'Hell',
     themeDark: 'Dunkel',
     themeSystem: 'System',
+    autoLockLabel: 'Automatisch sperren',
+    autoLockDescription:
+      'Sperrt dein Profil, wenn du die App so lange nicht benutzt. Danach brauchst du dein Passwort oder deine Biometrie. Nicht übernommene Eingaben gehen dabei verloren.',
+    autoLockDescriptionWeb:
+      'Sperrt dein Profil, wenn du die Seite so lange nicht benutzt. Danach brauchst du dein Passwort, auch mit „Angemeldet bleiben“. Nicht übernommene Eingaben gehen dabei verloren.',
+    autoLockOff: 'Aus',
+    autoLockMinutes: '{{minutes}} Min.',
     soundLabel: 'Soundeffekte',
     soundDescription: 'Akustisches Feedback beim Scannen, Speichern und Löschen',
     biometricLabel: 'Biometrische Anmeldung',
