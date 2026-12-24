@@ -58,7 +58,11 @@ export function AppRoutes() {
             session && !pendingBiometricSetup ? <Navigate to={todayPath} replace /> : <AuthPage />
           }
         />
-        <Route path="/switch-user" element={<AuthPage switchMode />} />
+        <Route
+          path="/switch-user"
+          // Without a profile to switch from, e.g. after the automatic lock, this is a sign-in
+          element={session ? <AuthPage switchMode /> : <Navigate to="/auth" replace />}
+        />
         <Route path="/restore" element={<RestoreBackupPage />} />
         <Route
           path="/day/:dateKey"

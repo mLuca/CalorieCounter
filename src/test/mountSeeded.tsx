@@ -4,12 +4,13 @@ import { MemoryRouter } from 'react-router-dom';
 import '../i18n';
 import { AppRoutes } from '../App';
 import { AppProvider, type AppProviderProps } from '../context/AppContext';
-import { ProfileService } from '../services/profileService';
+import { createSalt, deriveEncryptionKey } from '../services/crypto';
+import { ProfileService, type UnlockedSession } from '../services/profileService';
 import {
   MemoryDevicePrefsStorage,
   MemoryRememberedSessionStorage,
 } from '../services/sessionStorage';
-import { MemoryStorageAdapter } from '../services/storage/StorageAdapter';
+import { MemoryStorageAdapter, type ProfileVersion } from '../services/storage/StorageAdapter';
 import type {
   CachedFoodItem,
   EncryptedProfileRecord,
@@ -50,15 +51,32 @@ export class ControllableStorage extends MemoryStorageAdapter {
     return super.saveProfile(record);
   }
 
-  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
+  async updateProfile(record: EncryptedProfileRecord, expected: ProfileVersion): Promise<void> {
     await this.beforeWrite();
-    return super.updateProfile(record, expectedKeySalt);
+    return super.updateProfile(record, expected);
   }
 
   async deleteProfile(id: string): Promise<void> {
     await this.beforeWrite();
     return super.deleteProfile(id);
   }
+}
+
+/** Changes the password like another browser tab would */
+export async function changePasswordElsewhere(service: ProfileService, newPassword: string) {
+  const session = await service.authenticate(USERNAME, PASSWORD);
+  return service.saveWithKey(session, await service.createPasswordKey(newPassword));
+}
+
+/** Gives a profile a password that was allowed in an earlier version, e.g. a very short one */
+export async function setEarlierPassword(
+  service: ProfileService,
+  session: UnlockedSession,
+  password: string,
+) {
+  const keySalt = createSalt();
+  const key = await deriveEncryptionKey(password, keySalt, FAST_ITERATIONS);
+  return service.saveWithKey(session, { key, keySalt, iterations: FAST_ITERATIONS });
 }
 
 export function makePortion(id: string, name: string, calories: number): FoodPortion {
@@ -124,27 +142,31 @@ export async function mountSeeded({
   storage.writeCount = 0;
   await beforeMount?.(storage, session.profile.id);
 
-  const view = render(
-    <AppProvider
-      storageAdapter={storage}
-      devicePrefsStorage={devicePrefs}
-      rememberedSessionStorage={rememberedSession}
-      pbkdf2Iterations={FAST_ITERATIONS}
-      todayOverride={today ?? undefined}
-      {...props}
-    >
-      <MemoryRouter initialEntries={[path]}>
-        <AppRoutes />
-        {extra}
-      </MemoryRouter>
-    </AppProvider>,
-  );
+  /** Starts the app (again) on the same storage, like opening it in another browser tab */
+  const openTab = (tabPath = path) =>
+    render(
+      <AppProvider
+        storageAdapter={storage}
+        devicePrefsStorage={devicePrefs}
+        rememberedSessionStorage={rememberedSession}
+        pbkdf2Iterations={FAST_ITERATIONS}
+        todayOverride={today ?? undefined}
+        {...props}
+      >
+        <MemoryRouter initialEntries={[tabPath]}>
+          <AppRoutes />
+          {extra}
+        </MemoryRouter>
+      </AppProvider>,
+    );
+  const view = openTab();
 
   /** Decrypts what is actually stored, independent of the app's in-memory state */
   const readStored = async () => (await service.authenticate(USERNAME, PASSWORD)).profile;
 
   return {
     ...view,
+    openTab,
     storage,
     service,
     readStored,

@@ -1,133 +1,168 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { UserProfileData } from '../../types/models';
 import type { UnlockedSession } from '../profileService';
-import { SaveQueue } from '../saveQueue';
-import { StaleSessionError } from '../storage/StorageAdapter';
+import { SaveQueue, type SaveQueueHandlers } from '../saveQueue';
+import { RevisionConflictError, StaleSessionError } from '../storage/StorageAdapter';
 
-const snapshot = (label: string, key = 'old') =>
-  ({ profile: { label }, key }) as unknown as UnlockedSession;
+/** A tiny stand-in for the stored profile: a list of entries, a key and a version */
+interface Stored {
+  entries: string[];
+  key: string;
+  version: number;
+}
+
+const toSession = ({ entries, key, version }: Stored) =>
+  ({
+    profile: { entries },
+    key,
+    envelopeMeta: { iv: String(version) },
+  }) as unknown as UnlockedSession;
+const entriesOf = (session: UnlockedSession | null) =>
+  (session?.profile as unknown as { entries: string[] } | undefined)?.entries;
+const add = (entry: string) => (profile: UserProfileData) =>
+  ({ entries: [...(profile as unknown as Stored).entries, entry] }) as unknown as UserProfileData;
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function setUp({ delayMs = 0, ...handlers }: Partial<SaveQueueHandlers> & { delayMs?: number } = {}) {
+  const storage = {
+    current: { entries: [], key: 'old', version: 1 } as Stored,
+    fail: false,
+    /** Saves like another tab */
+    saveElsewhere(entry: string) {
+      const { entries, key, version } = storage.current;
+      storage.current = { entries: [...entries, entry], key, version: version + 1 };
+    },
+  };
+  const saveWith = (key?: string) => async (session: UnlockedSession) => {
+    await wait(delayMs);
+    if (storage.fail) throw new Error('disk full');
+    const { version } = storage.current;
+    if (session.envelopeMeta.iv !== String(version)) throw new RevisionConflictError();
+    storage.current = {
+      entries: entriesOf(session)!,
+      key: key ?? (session.key as unknown as string),
+      version: version + 1,
+    };
+    return toSession(storage.current);
+  };
+  const save = vi.fn(saveWith());
+  const load = vi.fn(async (session: UnlockedSession) =>
+    session.envelopeMeta.iv === String(storage.current.version)
+      ? session
+      : toSession(storage.current),
+  );
+  const onChange = vi.fn();
+  const onFailedChange = vi.fn();
+  const onStale = vi.fn();
+  const queue = new SaveQueue({ save, load, onChange, onFailedChange, onStale, ...handlers });
+  queue.open(toSession(storage.current));
+  return { queue, storage, save, saveWith, load, onChange, onFailedChange, onStale };
+}
 
 describe('SaveQueue', () => {
-  it('never runs two writes at once and stores the newest snapshot last', async () => {
+  it('never runs two writes at once and stores every edit', async () => {
     let running = 0;
     let maxRunning = 0;
-    const stored: UnlockedSession[] = [];
-    const queue = new SaveQueue(async (session) => {
+    const { queue, storage, save } = setUp();
+    const original = save.getMockImplementation()!;
+    save.mockImplementation(async (session) => {
       running += 1;
       maxRunning = Math.max(maxRunning, running);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      stored.push(session);
+      await wait(5);
       running -= 1;
+      return original(session);
     });
-    const [first, second, third] = ['1', '2', '3'].map((label) => snapshot(label));
 
-    void queue.enqueue(first);
+    void queue.edit(add('1'));
     await Promise.resolve();
-    void queue.enqueue(second);
-    void queue.enqueue(third);
+    void queue.edit(add('2'));
+    void queue.edit(add('3'));
+    expect(entriesOf(queue.session)).toEqual(['1', '2', '3']);
 
     expect(await queue.flush()).toBe(true);
     expect(maxRunning).toBe(1);
-    expect(stored.at(-1)).toBe(third);
+    expect(storage.current.entries).toEqual(['1', '2', '3']);
+    // The third edit was already part of the second write
+    expect(save).toHaveBeenCalledTimes(2);
   });
 
   it('reports a failed save without rejecting and stores it on retry', async () => {
-    let fail = true;
-    const save = vi.fn(async () => {
-      if (fail) throw new Error('disk full');
-    });
-    const onFailedChange = vi.fn();
-    const queue = new SaveQueue(save, onFailedChange);
-    const session = snapshot('a');
-
-    expect(await queue.enqueue(session)).toBe(false);
+    const { queue, storage, onFailedChange } = setUp();
+    storage.fail = true;
+    expect(await queue.edit(add('a'))).toBe(false);
     expect(queue.hasFailed).toBe(true);
     expect(onFailedChange).toHaveBeenLastCalledWith(true);
 
-    fail = false;
+    storage.fail = false;
     expect(await queue.retry()).toBe(true);
-    expect(save).toHaveBeenLastCalledWith(session);
+    expect(storage.current.entries).toEqual(['a']);
     expect(queue.hasFailed).toBe(false);
     expect(onFailedChange).toHaveBeenLastCalledWith(false);
   });
 
   it('clears the failure as soon as a later edit is stored', async () => {
-    let fail = true;
-    const queue = new SaveQueue(async () => {
-      if (fail) throw new Error('disk full');
-    });
-    await queue.enqueue(snapshot('a'));
-    fail = false;
+    const { queue, storage } = setUp();
+    storage.fail = true;
+    await queue.edit(add('a'));
+    storage.fail = false;
 
-    expect(await queue.enqueue(snapshot('b'))).toBe(true);
+    expect(await queue.edit(add('b'))).toBe(true);
     expect(queue.hasFailed).toBe(false);
+    expect(storage.current.entries).toEqual(['a', 'b']);
   });
 
-  it('flush waits for writes added meanwhile and gives failed changes one more attempt', async () => {
-    const stored: UnlockedSession[] = [];
-    let failures = 1;
-    const queue = new SaveQueue(async (session) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      if (failures-- > 0) throw new Error('temporary');
-      stored.push(session);
-    });
-    const late = snapshot('late');
-
-    void queue.enqueue(snapshot('early'));
+  it('flush waits for edits added meanwhile and gives failed ones one more attempt', async () => {
+    const { queue, storage } = setUp({ delayMs: 5 });
+    void queue.edit(add('early'));
     const flushed = queue.flush();
-    void queue.enqueue(late);
+    void queue.edit(add('late'));
     expect(await flushed).toBe(true);
-    expect(stored.at(-1)).toBe(late);
+    expect(storage.current.entries).toEqual(['early', 'late']);
 
-    failures = 1;
-    const retried = snapshot('retried');
-    await queue.enqueue(retried);
+    storage.fail = true;
+    await queue.edit(add('retried'));
+    storage.fail = false;
     expect(await queue.flush()).toBe(true);
-    expect(stored.at(-1)).toBe(retried);
+    expect(storage.current.entries).toEqual(['early', 'late', 'retried']);
   });
 
   it.each([
-    ['stored', true],
-    ['failing', false],
-  ])('flush also covers a %s edit made while it retries', async (_label, lateSucceeds) => {
-    const outcomes = [false, true, lateSucceeds];
-    const stored: UnlockedSession[] = [];
-    const queue = new SaveQueue(async (session) => {
-      const succeeds = outcomes.shift();
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      if (!succeeds) throw new Error('disk full');
-      stored.push(session);
+    ['stored', false],
+    ['failing', true],
+  ])('flush also covers a %s edit made while it retries', async (_label, lateFails) => {
+    const { queue, storage, save } = setUp();
+    const original = save.getMockImplementation()!;
+    // Write 1 is the failed one, write 2 its retry and write 3 the late edit
+    let late: Promise<boolean> | undefined;
+    save.mockImplementation(async (session) => {
+      const write = save.mock.calls.length;
+      if (write === 2) late = queue.edit(add('late'));
+      storage.fail = write === 1 || (write === 3 && lateFails);
+      return original(session);
     });
-    const late = snapshot('late');
-    await queue.enqueue(snapshot('early'));
+    await queue.edit(add('early'));
 
-    const flushed = queue.flush();
-    await new Promise((resolve) => setTimeout(resolve, 2));
-    void queue.enqueue(late);
-
-    expect(await flushed).toBe(lateSucceeds);
-    expect(stored.includes(late)).toBe(lateSucceeds);
-    expect(queue.hasFailed).toBe(!lateSucceeds);
+    expect(await queue.flush()).toBe(!lateFails);
+    expect(await late).toBe(!lateFails);
+    expect(storage.current.entries.includes('late')).toBe(!lateFails);
+    expect(queue.hasFailed).toBe(lateFails);
   });
 
   it('flush does not repeat a write that fails while it is waiting', async () => {
-    const save = vi.fn(async () => {
-      throw new Error('disk full');
-    });
-    const queue = new SaveQueue(save);
-    void queue.enqueue(snapshot('a'));
+    const { queue, storage, save } = setUp();
+    storage.fail = true;
+    void queue.edit(add('a'));
     expect(await queue.flush()).toBe(false);
     expect(save).toHaveBeenCalledTimes(1);
   });
 
   it('reports an outdated session once, without offering a retry', async () => {
-    const onFailedChange = vi.fn();
-    const onStale = vi.fn();
     const save = vi.fn(async () => {
       throw new StaleSessionError();
     });
-    const queue = new SaveQueue(save, onFailedChange, onStale);
+    const { queue, onFailedChange, onStale } = setUp({ save });
 
-    expect(await queue.enqueue(snapshot('a'))).toBe(false);
+    expect(await queue.edit(add('a'))).toBe(false);
     expect(onStale).toHaveBeenCalledTimes(1);
     expect(onFailedChange).not.toHaveBeenCalled();
     expect(queue.hasUnsaved).toBe(false);
@@ -137,70 +172,152 @@ describe('SaveQueue', () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it('runs an exclusive task between writes and gives edits made meanwhile the new key', async () => {
-    const events: string[] = [];
-    const stored: UnlockedSession[] = [];
-    const queue = new SaveQueue(async (session) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      events.push('write');
-      stored.push(session);
-    });
-    const late = snapshot('late');
-
-    void queue.enqueue(snapshot('early'));
-    const task = queue.runExclusive(async () => {
-      events.push('task start');
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      events.push('task end');
-      queue.adoptKey(snapshot('changed', 'new'));
-    });
-    await new Promise((resolve) => setTimeout(resolve, 12));
-    void queue.enqueue(late);
-
-    await task;
-    expect(await queue.flush()).toBe(true);
-    expect(events).toEqual(['write', 'task start', 'task end', 'write']);
-    expect(stored.at(-1)).toMatchObject({ profile: late.profile, key: 'new' });
-  });
-
-  it('clears an earlier failure when an exclusive task has stored the same changes', async () => {
-    const queue = new SaveQueue(async () => {
-      throw new Error('disk full');
-    });
-    const failed = snapshot('a');
-    await queue.enqueue(failed);
-
-    await queue.runExclusive(async () => {
-      queue.adoptKey({ ...failed, key: 'new' } as unknown as UnlockedSession);
-    });
-    expect(queue.hasFailed).toBe(false);
-    expect(queue.hasUnsaved).toBe(false);
-  });
-
   it('passes on the error of an exclusive task and keeps saving afterwards', async () => {
-    const save = vi.fn(async () => {});
-    const queue = new SaveQueue(save);
+    const { queue, save } = setUp();
     await expect(
       queue.runExclusive(async () => {
         throw new Error('wrong password');
       }),
     ).rejects.toThrow('wrong password');
-    expect(await queue.enqueue(snapshot('a'))).toBe(true);
+    expect(await queue.edit(add('a'))).toBe(true);
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it('drops unsaved changes only when told to', async () => {
-    const save = vi.fn(async () => {
-      throw new Error('disk full');
-    });
-    const queue = new SaveQueue(save);
-    await queue.enqueue(snapshot('a'));
+  it('drops unsaved edits when another session is opened', async () => {
+    const { queue, storage, save } = setUp();
+    storage.fail = true;
+    await queue.edit(add('a'));
     expect(await queue.flush()).toBe(false);
 
-    queue.discard();
+    queue.open(null);
     save.mockClear();
     expect(queue.hasFailed).toBe(false);
     expect(await queue.flush()).toBe(true);
+    expect(await queue.edit(add('b'))).toBe(false);
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('ignores the outcome of a write for a session that was left', async () => {
+    const { queue, storage, onFailedChange } = setUp({ delayMs: 10 });
+    storage.fail = true;
+    const saving = queue.edit(add('a'));
+    await wait(2);
+    const next = toSession({ entries: ['other user'], key: 'other', version: 7 });
+    queue.open(next);
+
+    expect(await saving).toBe(false);
+    expect(queue.session).toBe(next);
+    expect(onFailedChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('SaveQueue with several tabs', () => {
+  it('repeats the edits on the newest version instead of overwriting it', async () => {
+    const { queue, storage, onChange } = setUp();
+    storage.saveElsewhere('other tab');
+    expect(await queue.edit(add('mine'))).toBe(true);
+
+    expect(storage.current.entries).toEqual(['other tab', 'mine']);
+    expect(entriesOf(onChange.mock.lastCall![0])).toEqual(['other tab', 'mine']);
+    // The next save is based on the new version, so there is no further conflict
+    expect(await queue.edit(add('more'))).toBe(true);
+    expect(storage.current.entries).toEqual(['other tab', 'mine', 'more']);
+  });
+
+  it('keeps an edit made while the newest version is being loaded', async () => {
+    const { queue, storage, load } = setUp();
+    const original = load.getMockImplementation()!;
+    load.mockImplementation(async (session) => {
+      await wait(10);
+      return original(session);
+    });
+    storage.saveElsewhere('other tab');
+    const first = queue.edit(add('1'));
+    await wait(5);
+    void queue.edit(add('2'));
+
+    expect(await first).toBe(true);
+    expect(await queue.flush()).toBe(true);
+    expect(storage.current.entries).toEqual(['other tab', '1', '2']);
+  });
+
+  it('gives up after a few attempts and keeps the edit for a retry', async () => {
+    const { queue, storage, save, onFailedChange } = setUp();
+    const original = save.getMockImplementation()!;
+    let busy = true;
+    save.mockImplementation(async (session) => {
+      if (busy) storage.saveElsewhere('busy tab');
+      return original(session);
+    });
+    expect(await queue.edit(add('mine'))).toBe(false);
+    expect(save).toHaveBeenCalledTimes(5);
+    expect(onFailedChange).toHaveBeenLastCalledWith(true);
+
+    busy = false;
+    expect(await queue.retry()).toBe(true);
+    expect(storage.current.entries.at(-1)).toBe('mine');
+  });
+
+  it('applies failed edits to a refreshed version without calling them saved', async () => {
+    const { queue, storage } = setUp();
+    storage.fail = true;
+    await queue.edit(add('mine'));
+    storage.saveElsewhere('other tab');
+
+    await queue.refresh();
+    expect(entriesOf(queue.session)).toEqual(['other tab', 'mine']);
+    expect(queue.hasFailed).toBe(true);
+    expect(queue.hasUnsaved).toBe(true);
+    expect(storage.current.entries).toEqual(['other tab']);
+
+    storage.fail = false;
+    expect(await queue.retry()).toBe(true);
+    expect(storage.current.entries).toEqual(['other tab', 'mine']);
+  });
+
+  it('refresh changes nothing if up to date, survives read errors and reports a lost profile', async () => {
+    const { queue, load, onChange, onStale, onFailedChange } = setUp();
+    await queue.refresh();
+    expect(onChange).not.toHaveBeenCalled();
+
+    load.mockRejectedValueOnce(new Error('UnknownError'));
+    await queue.refresh();
+    expect(onStale).not.toHaveBeenCalled();
+    expect(onFailedChange).not.toHaveBeenCalled();
+
+    load.mockRejectedValueOnce(new StaleSessionError());
+    await queue.refresh();
+    expect(onStale).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a new key together with edits made here and elsewhere meanwhile', async () => {
+    const { queue, storage, saveWith } = setUp({ delayMs: 5 });
+    storage.fail = true;
+    await queue.edit(add('failed before'));
+    storage.fail = false;
+
+    const deriveKey = vi.fn(async () => {
+      await wait(10);
+      storage.saveElsewhere('other tab');
+      return 'new';
+    });
+    const task = queue.runExclusive(async () => {
+      const key = await deriveKey();
+      await queue.store(saveWith(key));
+    });
+    await wait(5);
+    void queue.edit(add('while deriving'));
+    await wait(8);
+    void queue.edit(add('while writing'));
+
+    await task;
+    expect(queue.hasFailed).toBe(false);
+    expect(queue.session?.key).toBe('new');
+    expect(await queue.flush()).toBe(true);
+    expect(storage.current).toMatchObject({
+      key: 'new',
+      entries: ['other tab', 'failed before', 'while deriving', 'while writing'],
+    });
+    expect(deriveKey).toHaveBeenCalledTimes(1);
   });
 });

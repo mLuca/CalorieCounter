@@ -6,6 +6,9 @@ export interface PasswordFieldProps {
   onChange: (value: string) => void;
   autoComplete: 'current-password' | 'new-password' | 'off';
   autoFocus?: boolean;
+  placeholder?: string;
+  /** Shown below the field and read out with it */
+  hint?: string;
 }
 
 export const TEXT_INPUT_CLASS =
@@ -17,6 +20,8 @@ export function PasswordField({
   onChange,
   autoComplete,
   autoFocus,
+  placeholder,
+  hint,
 }: PasswordFieldProps) {
   const id = useId();
   return (
@@ -33,10 +38,17 @@ export function PasswordField({
         required
         autoFocus={autoFocus}
         autoComplete={autoComplete}
+        placeholder={placeholder}
+        aria-describedby={hint ? `${id}-hint` : undefined}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className={TEXT_INPUT_CLASS}
       />
+      {hint && (
+        <p id={`${id}-hint`} className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

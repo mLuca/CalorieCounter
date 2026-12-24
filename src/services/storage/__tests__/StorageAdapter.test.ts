@@ -5,6 +5,7 @@ import type { EncryptedProfileRecord } from '../../../types/models';
 import {
   IndexedDbStorageAdapter,
   MemoryStorageAdapter,
+  RevisionConflictError,
   StaleSessionError,
 } from '../StorageAdapter';
 
@@ -62,21 +63,39 @@ describe.each([
     const original = makeRecord('p1');
     await adapter.saveProfile(original);
 
-    const newKey = { ...original, keySalt: 'bmV3', ciphertext: 'bmV3Y2lwaGVy' };
-    await adapter.updateProfile(newKey, original.keySalt);
+    const newKey = { ...original, keySalt: 'bmV3', iv: 'aXYy', ciphertext: 'bmV3Y2lwaGVy' };
+    await adapter.updateProfile(newKey, original);
     expect(await adapter.getProfile('p1')).toEqual(newKey);
 
     // A session opened before the password change must not write its old version back
-    await expect(adapter.updateProfile(original, original.keySalt)).rejects.toThrow(
+    await expect(adapter.updateProfile(original, original)).rejects.toThrow(
       StaleSessionError,
     );
     expect(await adapter.getProfile('p1')).toEqual(newKey);
 
     // ... nor bring back a deleted profile
     await adapter.deleteProfile('p1');
-    await expect(adapter.updateProfile(newKey, newKey.keySalt)).rejects.toThrow(
+    await expect(adapter.updateProfile(newKey, newKey)).rejects.toThrow(
       StaleSessionError,
     );
     expect(await adapter.countProfiles()).toBe(0);
+  });
+
+  it('lets only one of two saves based on the same version succeed', async () => {
+    const adapter = new Adapter();
+    const original = makeRecord('p1');
+    await adapter.saveProfile(original);
+    const [first, second] = ['Zmlyc3Q=', 'c2Vjb25k'].map((iv) => ({ ...original, iv }));
+
+    const results = await Promise.allSettled([
+      adapter.updateProfile(first, original),
+      adapter.updateProfile(second, original),
+    ]);
+    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(RevisionConflictError);
+    expect(await adapter.getProfile('p1')).toEqual(first);
+
+    await adapter.updateProfile(second, first);
+    expect(await adapter.getProfile('p1')).toEqual(second);
   });
 });

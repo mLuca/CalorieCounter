@@ -12,6 +12,10 @@ export type Language = 'de' | 'en';
 
 export type WeightUnit = '100g' | 'cup' | 'tbsp' | 'portion';
 
+/** Minutes without use after which a profile is locked; 0 means never */
+export const AUTO_LOCK_OPTIONS = [0, 5, 15, 60] as const;
+export type AutoLockMinutes = (typeof AUTO_LOCK_OPTIONS)[number];
+
 export interface UserPreferences {
   /** Target daily calorie intake in kcal */
   dailyCalorieLimit: number;
@@ -21,6 +25,8 @@ export interface UserPreferences {
   theme: ThemeMode;
   /** Toggle synthesized UI feedback sounds */
   soundEnabled: boolean;
+  /** Absent on older profiles: off */
+  autoLockMinutes?: AutoLockMinutes;
 }
 
 export interface NutrientProfile {
@@ -158,8 +164,10 @@ export interface EncryptedProfileRecord {
   keySalt: string;
   /** Base64 12-byte random IV regenerated on every single save */
   iv: string;
-  /** PBKDF2 iteration count stored alongside ciphertext for forward-compatible upgrades */
+  /** PBKDF2 iteration count of the encryption key, which is raised at the next sign-in */
   iterations: number;
+  /** PBKDF2 iteration count of `usernameHash`. Absent on older records: same as `iterations` */
+  usernameIterations?: number;
   /** Base64 AES-256-GCM ciphertext + auth tag of JSON-encoded `UserProfileData` */
   ciphertext: string;
   updatedAt: string;

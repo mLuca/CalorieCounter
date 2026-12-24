@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_PBKDF2_ITERATIONS,
   InvalidCredentialsError,
+  USERNAME_HASH_ITERATIONS,
   createSalt,
   decryptProfileData,
   deriveEncryptionKey,
@@ -17,7 +18,12 @@ import {
   importEncryptionKey,
 } from './crypto';
 import { getEffectiveFoodCache } from './foodCache';
-import { StaleSessionError, type StorageAdapter } from './storage/StorageAdapter';
+import {
+  RevisionConflictError,
+  StaleSessionError,
+  type ProfileVersion,
+  type StorageAdapter,
+} from './storage/StorageAdapter';
 
 export class UsernameTakenError extends Error {
   constructor(message = 'Username already exists') {
@@ -34,7 +40,11 @@ export class ValidationError extends Error {
 }
 
 export const MIN_USERNAME_LENGTH = 2;
-const MIN_PASSWORD_LENGTH = 4;
+/**
+ * Only for new passwords. Shorter ones from earlier versions keep working everywhere, so this
+ * must never be checked for a password that is only entered to open something.
+ */
+export const MIN_PASSWORD_LENGTH = 8;
 
 /** Returns the trimmed username, or throws `ValidationError` if it is too short. */
 export function requireValidUsername(rawUsername: string): string {
@@ -57,17 +67,34 @@ export function requireValidPassword(password: string): void {
 export interface UnlockedSession {
   profile: UserProfileData;
   key: CryptoKey;
+  /** `iv` identifies the stored version this session is based on */
   envelopeMeta: Pick<
     EncryptedProfileRecord,
-    'id' | 'usernameSalt' | 'usernameHash' | 'keySalt' | 'iterations'
+    | 'id'
+    | 'usernameSalt'
+    | 'usernameHash'
+    | 'usernameIterations'
+    | 'keySalt'
+    | 'iterations'
+    | 'iv'
   >;
+}
+
+/** A key derived from a new password, ready to encrypt a profile with */
+export type PasswordKey = Pick<UnlockedSession, 'key'> &
+  Pick<EncryptedProfileRecord, 'keySalt' | 'iterations'>;
+
+export interface SignInResult {
+  session: UnlockedSession;
+  /** The key was replaced by a stronger one, so remembered copies of the old one are useless */
+  keyUpgraded: boolean;
 }
 
 /** What has to be decided before a backup can be stored on this device. */
 export type RestoreConflict =
   | { kind: 'none' }
-  /** The same profile exists. `keySalt` identifies the version the user agreed to replace. */
-  | { kind: 'sameProfile'; canReplace: boolean; updatedAt: string; keySalt: string }
+  /** The same profile exists. `version` is the one the user can agree to replace. */
+  | { kind: 'sameProfile'; canReplace: boolean; updatedAt: string; version: ProfileVersion }
   /** Another profile uses the name */
   | { kind: 'nameTaken' };
 
@@ -78,6 +105,7 @@ export type RestoreConflict =
 export class ProfileService {
   private readonly storage: StorageAdapter;
   private readonly iterations: number;
+  private readonly usernameIterations: number;
   private readonly extractableKeys: boolean;
 
   constructor(
@@ -87,6 +115,8 @@ export class ProfileService {
   ) {
     this.storage = storage;
     this.iterations = iterations;
+    // Tests use cheap keys, and their usernames should not be more expensive than that
+    this.usernameIterations = Math.min(iterations, USERNAME_HASH_ITERATIONS);
     this.extractableKeys = extractableKeys;
   }
 
@@ -116,9 +146,16 @@ export class ProfileService {
   private async findRecordByUsername(username: string): Promise<EncryptedProfileRecord | null> {
     const records = await this.storage.listProfiles();
     for (const record of records) {
-      const { hash } = await hashUsername(username, record.usernameSalt, record.iterations);
-      if (hash === record.usernameHash) {
-        return record;
+      // Older records have no `usernameIterations`, and a tab still running an older app version
+      // drops it when it saves. The usual cost is tried first then, because the cost of an
+      // upgraded password is several times higher. The next save stores it again.
+      const candidates =
+        record.usernameIterations !== undefined
+          ? [record.usernameIterations]
+          : new Set([this.usernameIterations, record.iterations]);
+      for (const usernameIterations of candidates) {
+        const { hash } = await hashUsername(username, record.usernameSalt, usernameIterations);
+        if (hash === record.usernameHash) return { ...record, usernameIterations };
       }
     }
     return null;
@@ -173,28 +210,32 @@ export class ProfileService {
     const { hash: usernameHash, salt: usernameSalt } = await hashUsername(
       profile.username,
       undefined,
-      this.iterations,
+      this.usernameIterations,
     );
-    const keySalt = createSalt();
-    const key = await deriveEncryptionKey(
-      password,
-      keySalt,
-      this.iterations,
-      this.extractableKeys,
-    );
+    const { key, keySalt, iterations } = await this.derivePasswordKey(password);
     const { iv, ciphertext } = await encryptProfileData(profile, key);
 
     const envelopeMeta = {
       id: profile.id,
       usernameSalt,
       usernameHash,
+      usernameIterations: this.usernameIterations,
       keySalt,
-      iterations: this.iterations,
+      iterations,
+      iv,
     };
     return {
-      record: { ...envelopeMeta, iv, ciphertext, updatedAt: new Date().toISOString() },
+      record: { ...envelopeMeta, ciphertext, updatedAt: new Date().toISOString() },
       session: { profile, key, envelopeMeta },
     };
+  }
+
+  /** Derives a key with a fresh salt and the current key derivation cost. */
+  private async derivePasswordKey(password: string): Promise<PasswordKey> {
+    const keySalt = createSalt();
+    const { iterations } = this;
+    const key = await deriveEncryptionKey(password, keySalt, iterations, this.extractableKeys);
+    return { key, keySalt, iterations };
   }
 
   /**
@@ -219,6 +260,37 @@ export class ProfileService {
       this.extractableKeys,
     );
     return this.unlockRecord(record, key);
+  }
+
+  /**
+   * Authenticates with a password and, if the profile's key was derived with a lower cost than
+   * today's, replaces it by a stronger one. This is the only moment the password is known.
+   * If that fails, the user is still signed in with the old key and it is tried again next time.
+   */
+  async signIn(rawUsername: string, password: string): Promise<SignInResult> {
+    const session = await this.authenticate(rawUsername, password);
+    if (session.envelopeMeta.iterations >= this.iterations) return { session, keyUpgraded: false };
+
+    try {
+      const next = await this.derivePasswordKey(password);
+      return { session: await this.upgradeKey(session, next), keyUpgraded: true };
+    } catch (error) {
+      if (!(error instanceof StaleSessionError)) return { session, keyUpgraded: false };
+      // Another tab has replaced the key in the meantime, so the old one opens nothing anymore
+      return { session: await this.authenticate(rawUsername, password), keyUpgraded: false };
+    }
+  }
+
+  private async upgradeKey(session: UnlockedSession, next: PasswordKey): Promise<UnlockedSession> {
+    // Nothing the user would call a change, so restoring a backup keeps showing the real date
+    const upgrade = (current: UnlockedSession) =>
+      this.saveWithKey(current, next, current.profile.updatedAt);
+    try {
+      return await upgrade(session);
+    } catch (error) {
+      if (!(error instanceof RevisionConflictError)) throw error;
+      return upgrade(await this.loadNewest(session));
+    }
   }
 
   /**
@@ -249,10 +321,24 @@ export class ProfileService {
         id: record.id,
         usernameSalt: record.usernameSalt,
         usernameHash: record.usernameHash,
+        // Must be kept separately from now on, because `iterations` changes with the key
+        usernameIterations: record.usernameIterations ?? record.iterations,
         keySalt: record.keySalt,
         iterations: record.iterations,
+        iv: record.iv,
       },
     };
+  }
+
+  /**
+   * Loads the newest stored version with the key of an open session, or returns the session
+   * itself if it is up to date. Throws `StaleSessionError` if the key no longer fits.
+   */
+  async loadNewest(session: UnlockedSession): Promise<UnlockedSession> {
+    const { id, keySalt, iv } = session.envelopeMeta;
+    const record = await this.storage.getProfile(id);
+    if (record?.keySalt !== keySalt) throw new StaleSessionError();
+    return record.iv === iv ? session : this.unlockRecord(record, session.key);
   }
 
   /**
@@ -288,14 +374,29 @@ export class ProfileService {
   }
 
   /**
-   * Stores the session's profile encrypted for a new password. The stored profile is replaced
-   * in a single write, so the old password keeps working if anything fails.
+   * Derives the key for a new password. Separate from `saveWithKey()`, because it is slow and
+   * another tab may save meanwhile: then only the fast part has to be repeated.
    */
-  async changePassword(session: UnlockedSession, newPassword: string): Promise<UnlockedSession> {
+  async createPasswordKey(newPassword: string): Promise<PasswordKey> {
     requireValidPassword(newPassword);
-    const { record, session: next } = await this.sealProfile(session.profile, newPassword);
-    await this.storage.updateProfile(record, session.envelopeMeta.keySalt);
-    return next;
+    return this.derivePasswordKey(newPassword);
+  }
+
+  /**
+   * Stores the session's profile encrypted with a new key. The stored profile is replaced in a
+   * single write, so the old password keeps working if anything fails.
+   */
+  async saveWithKey(
+    session: UnlockedSession,
+    next: PasswordKey,
+    updatedAt?: string,
+  ): Promise<UnlockedSession> {
+    const { key, keySalt, iterations } = next;
+    return this.replaceVersion(
+      { ...session, key, envelopeMeta: { ...session.envelopeMeta, keySalt, iterations } },
+      session.envelopeMeta,
+      updatedAt,
+    );
   }
 
   /**
@@ -316,7 +417,7 @@ export class ProfileService {
       kind: 'sameProfile',
       canReplace: existing.id === activeProfileId || (await this.canOpen(existing, password)),
       updatedAt: existing.updatedAt,
-      keySalt: existing.keySalt,
+      version: { keySalt: existing.keySalt, iv: existing.iv },
     };
   }
 
@@ -353,16 +454,17 @@ export class ProfileService {
   }
 
   /**
-   * Replaces the stored version of the same profile. `expectedKeySalt` comes from
-   * `findRestoreConflict()`; throws `StaleSessionError` if the profile has changed since.
+   * Replaces the stored version of the same profile. `expected` comes from
+   * `findRestoreConflict()`; throws like `StorageAdapter.updateProfile()` if the profile has
+   * changed since.
    */
   async restoreOverExisting(
     backup: UserProfileData,
     password: string,
-    expectedKeySalt: string,
+    expected: ProfileVersion,
   ): Promise<UnlockedSession> {
     const { record, session } = await this.sealProfile(backup, password);
-    await this.storage.updateProfile(record, expectedKeySalt);
+    await this.storage.updateProfile(record, expected);
     return session;
   }
 
@@ -372,32 +474,26 @@ export class ProfileService {
 
   /**
    * Re-encrypts an updated profile with a fresh IV and saves it to the storage adapter.
-   * Throws `StaleSessionError` if the profile was deleted or got another key meanwhile.
+   * Throws like `StorageAdapter.updateProfile()` if the session is not based on the stored
+   * version. The returned session is.
    */
   async saveSession(
     session: UnlockedSession,
     updatedProfile: UserProfileData,
   ): Promise<UnlockedSession> {
-    const now = new Date().toISOString();
-    const nextProfile: UserProfileData = {
-      ...updatedProfile,
-      updatedAt: now,
-    };
+    return this.replaceVersion({ ...session, profile: updatedProfile }, session.envelopeMeta);
+  }
 
-    const { iv, ciphertext } = await encryptProfileData(nextProfile, session.key);
-
-    const record: EncryptedProfileRecord = {
-      ...session.envelopeMeta,
-      iv,
-      ciphertext,
-      updatedAt: now,
-    };
-
-    await this.storage.updateProfile(record, session.envelopeMeta.keySalt);
-
-    return {
-      ...session,
-      profile: nextProfile,
-    };
+  /** Encrypts `next` and stores it in place of the `expected` version. */
+  private async replaceVersion(
+    next: UnlockedSession,
+    expected: ProfileVersion,
+    updatedAt = new Date().toISOString(),
+  ): Promise<UnlockedSession> {
+    const profile: UserProfileData = { ...next.profile, updatedAt };
+    const { iv, ciphertext } = await encryptProfileData(profile, next.key);
+    const envelopeMeta = { ...next.envelopeMeta, iv };
+    await this.storage.updateProfile({ ...envelopeMeta, ciphertext, updatedAt }, expected);
+    return { ...next, profile, envelopeMeta };
   }
 }

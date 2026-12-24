@@ -6,10 +6,18 @@ import type { Language } from '../types/models';
  *
  * 1. `DevicePrefsStorage`: stores the last signed-in username and the last used language, so
  *    the login screen can prefill the name, focus the password input and use that language.
+ *    Also stores when a profile was last used, for the automatic lock.
  * 2. `RememberedSessionStorage`: stores a structured-cloned, non-extractable Web Crypto
  *    `CryptoKey` inside IndexedDB for Web "Remember me" auto-login without ever persisting
  *    the user's plaintext password.
  */
+
+/** Belongs to one profile, so using another one cannot keep it unlocked */
+export interface LastActivity {
+  profileId: string;
+  /** Milliseconds since 1970 */
+  at: number;
+}
 
 export interface DevicePrefsStorage {
   getLastUsername(): string | null;
@@ -17,10 +25,14 @@ export interface DevicePrefsStorage {
   clearLastUsername(): void;
   getLastLanguage(): Language | null;
   setLastLanguage(language: Language): void;
+  /** Shared by all tabs. `null` if unknown or damaged. */
+  getLastActivity(): LastActivity | null;
+  setLastActivity(activity: LastActivity): void;
 }
 
 const LAST_USERNAME_KEY = 'calorie_counter_last_username';
 const LAST_LANGUAGE_KEY = 'calorie_counter_last_language';
+const LAST_ACTIVITY_KEY = 'calorie_counter_last_activity';
 
 export class LocalDevicePrefsStorage implements DevicePrefsStorage {
   getLastUsername(): string | null {
@@ -68,11 +80,32 @@ export class LocalDevicePrefsStorage implements DevicePrefsStorage {
       // Ignore storage quota/privacy mode errors
     }
   }
+
+  getLastActivity(): LastActivity | null {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(LAST_ACTIVITY_KEY) ?? 'null');
+      const activity = stored as Partial<LastActivity> | null;
+      return typeof activity?.profileId === 'string' && typeof activity.at === 'number'
+        ? { profileId: activity.profileId, at: activity.at }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  setLastActivity(activity: LastActivity): void {
+    try {
+      localStorage.setItem(LAST_ACTIVITY_KEY, JSON.stringify(activity));
+    } catch {
+      // Without it, the next start asks for the password
+    }
+  }
 }
 
 export class MemoryDevicePrefsStorage implements DevicePrefsStorage {
   private lastUsername: string | null = null;
   private lastLanguage: Language | null = null;
+  private lastActivity: LastActivity | null = null;
 
   getLastUsername(): string | null {
     return this.lastUsername;
@@ -93,6 +126,14 @@ export class MemoryDevicePrefsStorage implements DevicePrefsStorage {
   setLastLanguage(language: Language): void {
     this.lastLanguage = language;
   }
+
+  getLastActivity(): LastActivity | null {
+    return this.lastActivity;
+  }
+
+  setLastActivity(activity: LastActivity): void {
+    this.lastActivity = activity;
+  }
 }
 
 export interface RememberedSession {
@@ -104,6 +145,8 @@ export interface RememberedSessionStorage {
   load(): Promise<RememberedSession | null>;
   save(session: RememberedSession): Promise<void>;
   clear(): Promise<void>;
+  /** Only clears the key of this profile. Another tab may have remembered a different one. */
+  clearFor(profileId: string): Promise<void>;
 }
 
 interface SessionDbSchema extends DBSchema {
@@ -156,6 +199,19 @@ export class IndexedDbRememberedSessionStorage implements RememberedSessionStora
       // Ignore cleanup errors
     }
   }
+
+  async clearFor(profileId: string): Promise<void> {
+    try {
+      const db = await this.getDb();
+      // One transaction, so a key another tab stores meanwhile is not deleted unseen
+      const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
+      const current = await tx.store.get(ACTIVE_SESSION_KEY);
+      if (current?.profileId === profileId) await tx.store.delete(ACTIVE_SESSION_KEY);
+      await tx.done;
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 }
 
 export class MemoryRememberedSessionStorage implements RememberedSessionStorage {
@@ -171,6 +227,10 @@ export class MemoryRememberedSessionStorage implements RememberedSessionStorage 
 
   async clear(): Promise<void> {
     this.current = null;
+  }
+
+  async clearFor(profileId: string): Promise<void> {
+    if (this.current?.profileId === profileId) this.current = null;
   }
 }
 

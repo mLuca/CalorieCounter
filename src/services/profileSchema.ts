@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  AUTO_LOCK_OPTIONS,
   DEFAULT_PREFERENCES,
   MAX_CALORIE_LIMIT,
   MIN_CALORIE_LIMIT,
@@ -94,6 +95,7 @@ const preferences = z.looseObject({
   language: z.enum(['de', 'en']).catch(DEFAULT_PREFERENCES.language),
   theme: z.enum(['light', 'dark', 'system']).catch(DEFAULT_PREFERENCES.theme),
   soundEnabled: z.boolean().catch(DEFAULT_PREFERENCES.soundEnabled),
+  autoLockMinutes: z.literal(AUTO_LOCK_OPTIONS).optional().catch(0),
 });
 
 const profile = z.looseObject({

@@ -294,8 +294,8 @@ describe('CalorieCounter end-to-end feature flows', () => {
     await user.click(screen.getByRole('button', { name: 'Benutzer wechseln' }));
     await user.click(screen.getByRole('button', { name: 'Neues Profil' }));
     await user.type(screen.getByLabelText('Benutzername'), 'Bob');
-    await user.type(screen.getByLabelText('Passwort'), 'bob1234');
-    await user.type(screen.getByLabelText('Passwort bestätigen'), 'bob1234');
+    await user.type(screen.getByLabelText('Passwort'), 'bob12345');
+    await user.type(screen.getByLabelText('Passwort bestätigen'), 'bob12345');
     await user.click(screen.getByRole('button', { name: 'Profil erstellen' }));
 
     await waitFor(() => {
