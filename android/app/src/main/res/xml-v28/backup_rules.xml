@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 9 to 11, see data_extraction_rules.xml for the reasons. The condition only exists for
+  includes, and then nothing else is copied. All profiles are in the folder of the WebView.
+-->
+<full-backup-content>
+    <include domain="root" path="app_webview" requireFlags="clientSideEncryption" />
+    <include domain="root" path="app_webview" requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12 and newer: what the system may copy to a Google backup or to a new phone.
+
+  The profiles are encrypted, but whoever gets hold of a copy can try passwords on it without a
+  limit. A cloud backup is therefore only made if it is encrypted with the phone's screen lock.
+  Keys for biometric login are bound to this phone, so their file would be useless elsewhere.
+-->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <exclude domain="sharedpref" path="calorie_counter_biometrics.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="calorie_counter_biometrics.xml" />
+    </device-transfer>
+</data-extraction-rules>
