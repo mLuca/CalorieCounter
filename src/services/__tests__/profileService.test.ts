@@ -178,9 +178,31 @@ describe('ProfileService key derivation cost', () => {
     const { usernameIterations: _dropped, ...record } = await readRecord();
     await storage.saveProfile(record);
 
+    // The usual cost of a name comes first, as the one of the key is much higher
+    expect(await lookupCosts(upgraded, 'Anna')).toEqual([OLD]);
     const found = await upgraded.authenticate('Anna', 'pass1234');
     expect(found.profile.id).toBe(id);
     await upgraded.saveSession(found, found.profile);
     expect((await readRecord()).usernameIterations).toBe(OLD);
   });
+
+  it('only tries the stored cost of a name, even if the usual one has changed', async () => {
+    const { storage, service, id } = await setUp();
+    expect(await lookupCosts(service, 'Berta')).toEqual([NEW, OLD]);
+    const session = await service.authenticate('Anna', 'pass1234');
+    await service.saveSession(session, session.profile);
+    expect((await storage.getProfile(id))?.usernameIterations).toBe(OLD);
+    expect(await lookupCosts(service, 'Berta')).toEqual([OLD]);
+  });
+
+  /** The iteration counts used to look for a name, in order */
+  async function lookupCosts(service: ProfileService, username: string): Promise<number[]> {
+    const derive = vi.spyOn(crypto.subtle, 'deriveBits');
+    try {
+      await service.findProfileIdByUsername(username);
+      return derive.mock.calls.map(([algorithm]) => (algorithm as Pbkdf2Params).iterations);
+    } finally {
+      derive.mockRestore();
+    }
+  }
 });

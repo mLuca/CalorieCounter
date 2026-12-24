@@ -1,6 +1,8 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { ProfileService } from '../profileService';
 import {
+  IndexedDbRememberedSessionStorage,
   LocalDevicePrefsStorage,
   MemoryDevicePrefsStorage,
   MemoryRememberedSessionStorage,
@@ -35,6 +37,22 @@ describe('Remembered web session & last signed-in user storage', () => {
       localStorage.setItem(key, damaged);
       expect(prefs.getLastActivity()).toBeNull();
     }
+  });
+
+  it.each([
+    ['IndexedDB', () => new IndexedDbRememberedSessionStorage()],
+    ['memory', () => new MemoryRememberedSessionStorage()],
+  ])('only clears the key of the given profile (%s)', async (_label, create) => {
+    const remembered = create();
+    await remembered.clearFor('p1');
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+      'encrypt',
+    ]);
+    await remembered.save({ profileId: 'p1', key });
+    await remembered.clearFor('p2');
+    expect((await remembered.load())?.profileId).toBe('p1');
+    await remembered.clearFor('p1');
+    expect(await remembered.load()).toBeNull();
   });
 
   it('restores an encrypted profile directly using a stored CryptoKey (Remember me) without storing plaintext passwords', async () => {

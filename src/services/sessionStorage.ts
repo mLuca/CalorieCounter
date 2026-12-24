@@ -145,6 +145,8 @@ export interface RememberedSessionStorage {
   load(): Promise<RememberedSession | null>;
   save(session: RememberedSession): Promise<void>;
   clear(): Promise<void>;
+  /** Only clears the key of this profile. Another tab may have remembered a different one. */
+  clearFor(profileId: string): Promise<void>;
 }
 
 interface SessionDbSchema extends DBSchema {
@@ -197,6 +199,19 @@ export class IndexedDbRememberedSessionStorage implements RememberedSessionStora
       // Ignore cleanup errors
     }
   }
+
+  async clearFor(profileId: string): Promise<void> {
+    try {
+      const db = await this.getDb();
+      // One transaction, so a key another tab stores meanwhile is not deleted unseen
+      const tx = db.transaction(SESSION_STORE_NAME, 'readwrite');
+      const current = await tx.store.get(ACTIVE_SESSION_KEY);
+      if (current?.profileId === profileId) await tx.store.delete(ACTIVE_SESSION_KEY);
+      await tx.done;
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 }
 
 export class MemoryRememberedSessionStorage implements RememberedSessionStorage {
@@ -212,6 +227,10 @@ export class MemoryRememberedSessionStorage implements RememberedSessionStorage 
 
   async clear(): Promise<void> {
     this.current = null;
+  }
+
+  async clearFor(profileId: string): Promise<void> {
+    if (this.current?.profileId === profileId) this.current = null;
   }
 }
 

@@ -146,12 +146,13 @@ export class ProfileService {
   private async findRecordByUsername(username: string): Promise<EncryptedProfileRecord | null> {
     const records = await this.storage.listProfiles();
     for (const record of records) {
-      // A tab still running an older app version drops `usernameIterations` when it saves. The
-      // usual cost is tried as well then, and the next save stores it again.
-      const candidates = new Set([
-        record.usernameIterations ?? record.iterations,
-        this.usernameIterations,
-      ]);
+      // Older records have no `usernameIterations`, and a tab still running an older app version
+      // drops it when it saves. The usual cost is tried first then, because the cost of an
+      // upgraded password is several times higher. The next save stores it again.
+      const candidates =
+        record.usernameIterations !== undefined
+          ? [record.usernameIterations]
+          : new Set([this.usernameIterations, record.iterations]);
       for (const usernameIterations of candidates) {
         const { hash } = await hashUsername(username, record.usernameSalt, usernameIterations);
         if (hash === record.usernameHash) return { ...record, usernameIterations };

@@ -198,6 +198,81 @@ describe('locking automatically', () => {
   });
 });
 
+describe('locking automatically with several tabs', () => {
+  const setVisibility = (state: DocumentVisibilityState) =>
+    act(async () => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  afterEach(() => void visibility.mockReturnValue('visible'));
+
+  /** Another tab chooses a limit, which is also the last time anybody uses the profile */
+  async function chooseElsewhere(
+    { service, devicePrefs, profileId }: Awaited<ReturnType<typeof mount>>,
+    autoLockMinutes: AutoLockMinutes,
+  ) {
+    const other = await service.authenticate(USERNAME, PASSWORD);
+    const preferences = { ...other.profile.preferences, autoLockMinutes };
+    await service.saveSession(other, { ...other.profile, preferences });
+    devicePrefs.setLastActivity({ profileId, at: Date.now() });
+  }
+
+  it.each([
+    ['switched on', 0],
+    ['shortened', 60],
+  ] as const)('locks a hidden tab if the lock was %s elsewhere long ago', async (_label, before) => {
+    const view = await mount({ profile: withAutoLock(before) });
+    await setVisibility('hidden');
+    await chooseElsewhere(view, 5);
+    pass(20);
+
+    // Clicking a covered window shows it and hits the page before the new setting is loaded
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+    await expectLocked();
+  });
+
+  it('keeps a hidden tab open if the profile was used recently', async () => {
+    const view = await mount({ profile: withAutoLock(0) });
+    await setVisibility('hidden');
+    await chooseElsewhere(view, 5);
+    pass(3);
+    await setVisibility('visible');
+    await waitFor(() => expect(view.app().profile?.preferences.autoLockMinutes).toBe(5));
+    expectOpen();
+    pass(3);
+    await returnToApp();
+    await expectLocked();
+  });
+
+  it('counts choosing a limit as use, however long the profile was idle before', async () => {
+    const { app, devicePrefs } = await mount({ profile: withAutoLock(0) });
+    pass(20);
+    await act(async () => void (await app().updatePreferences({ autoLockMinutes: 5 })));
+    await returnToApp();
+    expectOpen();
+    expect(devicePrefs.getLastActivity()?.at).toBeGreaterThan(Date.now() - MINUTE);
+  });
+
+  it.each([
+    ['locking', async () => (pass(6), returnToApp())],
+    ['signing out', async (app: AppContextValue) => act(async () => void (await app.logout()))],
+  ])('%s only forgets the remembered key of its own profile', async (_label, leave) => {
+    const { app, service, rememberedSession } = await mount();
+    const other = await service.createProfile('Erika', PASSWORD);
+    const remembered = { profileId: other.profile.id, key: other.key };
+    await rememberedSession.save(remembered);
+    await leave(app());
+    await expectLocked();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(await rememberedSession.load()).toEqual(remembered);
+  });
+});
+
 describe('opening the app with a remembered profile', () => {
   /** `lastUse` is what the last visit has stored */
   const reopen = async (

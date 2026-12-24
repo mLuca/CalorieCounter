@@ -1,9 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { AppNavigationService } from '../services/appNavigationService';
 import type { DevicePrefsStorage } from '../services/sessionStorage';
+import { AUTO_LOCK_OPTIONS } from '../types/models';
 import { isIdleTooLong } from '../utils/autoLock';
 
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
+const SHORTEST_LIMIT = Math.min(...AUTO_LOCK_OPTIONS.filter((minutes) => minutes > 0));
 /** Other tabs may see activity this late, which does not matter for a limit of minutes */
 const SHARE_INTERVAL_MS = 5_000;
 
@@ -15,6 +17,8 @@ export interface AutoLockOptions {
   saveFailed: boolean;
   devicePrefs: DevicePrefsStorage;
   appNavigationService: AppNavigationService;
+  /** Loads the newest limit, or `null` if the profile is no longer open */
+  loadMinutes: () => Promise<number | null>;
   /** Resolves to `false` if the profile stays open because changes could not be saved */
   lock: () => Promise<boolean>;
 }
@@ -25,9 +29,12 @@ export interface AutoLockOptions {
  * - Compares times instead of counting them, because browsers and Android suspend timers in the
  *   background. A hidden app is checked when the user returns, which also lets Android show the
  *   biometric prompt at a moment when somebody can see it.
- * - Activity is shared, so using one tab does not lock the profile in another.
+ * - Activity is shared, so using one tab does not lock the profile in another. It is recorded
+ *   even while this is off, so a tab that learns of a new limit late knows the real last use.
  * - If changes cannot be saved, the profile stays open. It is then tried again after the next
  *   successful save or return to the app, not by a timer.
+ *
+ * Returns a function that records activity, for changes that must count at once.
  */
 export function useAutoLock({
   profileId,
@@ -35,36 +42,46 @@ export function useAutoLock({
   saveFailed,
   devicePrefs,
   appNavigationService,
+  loadMinutes,
   lock,
-}: AutoLockOptions): void {
+}: AutoLockOptions): () => void {
+  const lastActivityRef = useRef(0);
+  const lastSharedRef = useRef(0);
   /** Set while locking is overdue because changes could not be saved */
   const overdueLockRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
-    if (!profileId || !minutes) return;
+  const recordActivity = useCallback(() => {
+    if (!profileId) return;
+    lastActivityRef.current = Date.now();
+    lastSharedRef.current = lastActivityRef.current;
+    devicePrefs.setLastActivity({ profileId, at: lastActivityRef.current });
+  }, [profileId, devicePrefs]);
 
-    // Unlocking a profile or switching this on counts as activity
-    let lastActivity = Date.now();
-    let lastShared = lastActivity;
-    devicePrefs.setLastActivity({ profileId, at: lastActivity });
+  // Unlocking a profile counts as activity. A new limit does not, because it may come from
+  // another tab while nobody has used this one for a long time.
+  useEffect(() => recordActivity(), [recordActivity]);
+
+  useEffect(() => {
+    if (!profileId) return;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let locking = false;
+    let loadingLimit = false;
     let disposed = false;
 
-    /** The latest activity in any tab, or `null` if there was none within the limit */
-    const recentActivity = (): number | null => {
+    /** The latest activity in any tab, or `null` if there was none within `limit` minutes */
+    const recentActivity = (limit: number): number | null => {
       const shared = devicePrefs.getLastActivity();
-      const times = [lastActivity, shared?.profileId === profileId ? shared.at : null];
-      const recent = times.filter((at): at is number => !isIdleTooLong(at, minutes));
+      const times = [lastActivityRef.current, shared?.profileId === profileId ? shared.at : null];
+      const recent = times.filter((at): at is number => !isIdleTooLong(at, limit));
       return recent.length > 0 ? Math.max(...recent) : null;
     };
 
     const check = async () => {
       clearTimeout(timer);
-      if (locking || disposed || document.visibilityState !== 'visible') return;
+      if (!minutes || locking || disposed || document.visibilityState !== 'visible') return;
 
-      const recent = recentActivity();
+      const recent = recentActivity(minutes);
       if (recent !== null) {
         timer = setTimeout(() => void check(), recent + minutes * 60_000 - Date.now());
         return;
@@ -76,24 +93,36 @@ export function useAutoLock({
       if (!locked && !disposed) overdueLockRef.current = () => void check();
     };
 
-    const share = () => {
-      lastShared = lastActivity;
-      devicePrefs.setLastActivity({ profileId, at: lastActivity });
+    const recordAfterPause = async () => {
+      loadingLimit = true;
+      const newest = await loadMinutes();
+      loadingLimit = false;
+      if (disposed || newest === null) return;
+      // With a limit that has already passed, the profile is locked as soon as it is rendered
+      if (newest === 0 || recentActivity(newest) !== null) recordActivity();
     };
     const handleActivity = () => {
-      if (locking || overdueLockRef.current) return;
+      if (locking || loadingLimit || overdueLockRef.current) return;
       // The first touch after a suspended timer must not count as using the app all along
-      if (recentActivity() === null) {
+      if (minutes && recentActivity(minutes) === null) {
         void check();
         return;
       }
-      lastActivity = Date.now();
-      if (lastActivity - lastShared >= SHARE_INTERVAL_MS) share();
+      // Another tab may have chosen a shorter limit, and this one has not loaded it yet
+      if (recentActivity(SHORTEST_LIMIT) === null) {
+        void recordAfterPause();
+        return;
+      }
+      lastActivityRef.current = Date.now();
+      if (lastActivityRef.current - lastSharedRef.current >= SHARE_INTERVAL_MS) recordActivity();
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') void check();
       // The page may be closed next, and the next start needs the exact time
-      else if (lastActivity > lastShared) share();
+      else if (lastActivityRef.current > lastSharedRef.current) {
+        lastSharedRef.current = lastActivityRef.current;
+        devicePrefs.setLastActivity({ profileId, at: lastActivityRef.current });
+      }
     };
 
     void check();
@@ -120,9 +149,19 @@ export function useAutoLock({
       window.removeEventListener('focus', handleReturn);
       removeResumeListener?.();
     };
-  }, [profileId, minutes, devicePrefs, appNavigationService, lock]);
+  }, [
+    profileId,
+    minutes,
+    devicePrefs,
+    appNavigationService,
+    loadMinutes,
+    lock,
+    recordActivity,
+  ]);
 
   useEffect(() => {
     if (!saveFailed) overdueLockRef.current?.();
   }, [saveFailed]);
+
+  return recordActivity;
 }

@@ -404,7 +404,7 @@ export function AppProvider({
               const autoLock = restored.profile.preferences.autoLockMinutes ?? 0;
               const lastUsed = lastActivity?.profileId === remembered.profileId ? lastActivity.at : null;
               if (autoLock > 0 && isIdleTooLong(lastUsed, autoLock)) {
-                await rememberedStorage.clear();
+                await rememberedStorage.clearFor(remembered.profileId);
               } else if (active) {
                 saveQueue.open(restored);
                 setSession(restored);
@@ -413,7 +413,9 @@ export function AppProvider({
               }
             } catch (error) {
               // Only forget a key that no longer fits, not one that could not be tried
-              if (error instanceof InvalidCredentialsError) await rememberedStorage.clear();
+              if (error instanceof InvalidCredentialsError) {
+                await rememberedStorage.clearFor(remembered.profileId);
+              }
             }
           }
         }
@@ -651,14 +653,16 @@ export function AppProvider({
 
   const logout = useCallback(async (): Promise<boolean> => {
     if (!(await prepareToLeaveSession('signOut'))) return false;
+    const profileId = saveQueue.session?.profile.id;
     replaceSession(null);
     setPendingBiometricSetup(null);
     setBiometricEnabledForCurrentUser(false);
     // Avoid immediately popping the biometric prompt again after an explicit sign-out
     setShouldAutoPromptBiometric(false);
-    void rememberedStorage.clear();
+    // Another tab may have remembered a different profile
+    if (profileId) void rememberedStorage.clearFor(profileId);
     return true;
-  }, [prepareToLeaveSession, replaceSession, rememberedStorage]);
+  }, [prepareToLeaveSession, saveQueue, replaceSession, rememberedStorage]);
 
   /**
    * Locks the open profile after a time without use. Unlike signing out, this never asks
@@ -679,16 +683,24 @@ export function AppProvider({
     setBiometricEnabledForCurrentUser(false);
     // The user did not ask for this, so make coming back as easy as opening the app
     setShouldAutoPromptBiometric(true);
-    if (!isAndroidApp) await rememberedStorage.clear();
+    if (!isAndroidApp) await rememberedStorage.clearFor(lockedId);
     return true;
   }, [saveQueue, leavePromptRef, replaceSession, isAndroidApp, rememberedStorage]);
 
-  useAutoLock({
+  /** The limit another tab may have changed, or `null` if the profile is no longer open */
+  const loadAutoLockMinutes = useCallback(async () => {
+    await saveQueue.refresh();
+    const newest = saveQueue.session?.profile;
+    return newest ? (newest.preferences.autoLockMinutes ?? 0) : null;
+  }, [saveQueue]);
+
+  const recordActivity = useAutoLock({
     profileId: session?.profile.id,
     minutes: session?.profile.preferences.autoLockMinutes ?? 0,
     saveFailed,
     devicePrefs,
     appNavigationService,
+    loadMinutes: loadAutoLockMinutes,
     lock,
   });
 
@@ -744,7 +756,7 @@ export function AppProvider({
         await rememberedStorage.save({ profileId: current.profile.id, key: current.key });
       } catch {
         // The old key no longer fits, so the user has to enter the password next time
-        await rememberedStorage.clear();
+        await rememberedStorage.clearFor(current.profile.id);
       }
     },
     [rememberedStorage],
@@ -860,8 +872,8 @@ export function AppProvider({
         // Everything below belongs to all users of the device and is only cleared for this one.
         if (isAndroidApp) {
           await biometricService.unenroll(id);
-        } else if ((await rememberedStorage.load())?.profileId === id) {
-          await rememberedStorage.clear();
+        } else {
+          await rememberedStorage.clearFor(id);
         }
         const lastUsername = devicePrefs.getLastUsername();
         if (lastUsername && normalizeUsername(lastUsername) === normalizeUsername(username)) {
@@ -999,6 +1011,8 @@ export function AppProvider({
 
   const updatePreferences = useCallback(
     async (partial: Partial<UserPreferences>) => {
+      // A new limit counts from now, also for the other tabs that are about to load it
+      if (partial.autoLockMinutes !== undefined) recordActivity();
       return mutateProfile((profile) => ({
         ...profile,
         preferences: {
@@ -1007,7 +1021,7 @@ export function AppProvider({
         },
       }));
     },
-    [mutateProfile],
+    [mutateProfile, recordActivity],
   );
 
   /**
