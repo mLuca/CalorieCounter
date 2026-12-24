@@ -79,6 +79,15 @@ export function SettingsPage() {
     }
   };
 
+  // Follow a change made in another tab, unless the user is editing the limit here
+  const storedLimit = profile?.preferences.dailyCalorieLimit;
+  useEffect(() => {
+    if (storedLimit === undefined || storedLimit === savedLimitRef.current) return;
+    const previous = String(savedLimitRef.current);
+    savedLimitRef.current = storedLimit;
+    setLimitInput((input) => (input === previous ? String(storedLimit) : input));
+  }, [storedLimit]);
+
   // Leaving without blurring the field first (e.g. browser history) must not lose the edit
   const commitLimitRef = useLatestRef(commitLimit);
   useEffect(() => () => commitLimitRef.current(), [commitLimitRef]);

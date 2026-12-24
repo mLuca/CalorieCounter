@@ -20,7 +20,6 @@ import {
   type UserProfileData,
 } from '../types/models';
 import {
-  arePortionListsEquivalent,
   arePortionsEquivalent,
   hasSameFoodData,
   cloneFavoriteToMeal,
@@ -67,7 +66,7 @@ import {
   type RestoreConflict,
   type UnlockedSession,
 } from '../services/profileService';
-import { SaveQueue } from '../services/saveQueue';
+import { SaveQueue, type ProfileEdit, type SaveSession } from '../services/saveQueue';
 import {
   createDefaultDevicePrefsStorage,
   createDefaultRememberedSessionStorage,
@@ -82,8 +81,10 @@ import {
 import {
   StaleSessionError,
   createDefaultStorageAdapter,
+  type ProfileVersion,
   type StorageAdapter,
 } from '../services/storage/StorageAdapter';
+import { createDefaultTabSyncService, type TabSyncService } from '../services/tabSyncService';
 import { toDateKey } from '../utils/dates';
 
 export interface AuthOptions {
@@ -99,7 +100,7 @@ export interface OpenedBackup {
 
 export type RestoreChoice =
   | { mode: 'add' }
-  | { mode: 'replace'; keySalt: string }
+  | { mode: 'replace'; version: ProfileVersion }
   | { mode: 'copy'; username: string };
 
 export interface AppContextValue {
@@ -200,6 +201,7 @@ export interface AppProviderProps {
   appNavigationService?: AppNavigationService;
   systemBarsService?: SystemBarsService;
   backupFileService?: BackupFileService;
+  tabSyncService?: TabSyncService;
   exitConfirmWindowMs?: number;
   pbkdf2Iterations?: number;
   todayOverride?: Date;
@@ -246,6 +248,7 @@ export function AppProvider({
   appNavigationService: appNavigationOverride,
   systemBarsService: systemBarsOverride,
   backupFileService: backupFileOverride,
+  tabSyncService: tabSyncOverride,
   exitConfirmWindowMs = 2000,
   pbkdf2Iterations,
   todayOverride,
@@ -267,6 +270,10 @@ export function AppProvider({
   const backupFileService = useMemo(
     () => backupFileOverride ?? createDefaultBackupFileService(),
     [backupFileOverride],
+  );
+  const tabSync = useMemo(
+    () => tabSyncOverride ?? createDefaultTabSyncService(),
+    [tabSyncOverride],
   );
   const isAndroidApp = biometricService.isAndroidApp();
 
@@ -314,8 +321,6 @@ export function AppProvider({
     resolve: (canLeave: boolean) => void;
   } | null>(null);
 
-  // Always holds the newest in-memory session so consecutive edits build on each other
-  const sessionRef = useRef<UnlockedSession | null>(null);
   const draftMealNamesRef = useRef<Map<string, string>>(new Map());
   const backHandlersRef = useRef<Array<React.MutableRefObject<() => void>>>([]);
   const lastRootBackAtRef = useRef<number>(0);
@@ -324,14 +329,28 @@ export function AppProvider({
 
   const today = useToday(appNavigationService, todayOverride);
 
+  /** Adds the message to other tabs to a function that stores a session. */
+  const announced = useCallback(
+    (save: SaveSession): SaveSession =>
+      async (current) => {
+        const stored = await save(current);
+        tabSync.notifyChanged(stored.profile.id);
+        return stored;
+      },
+    [tabSync],
+  );
+
+  // `saveQueue.session` always is the newest session; `session` follows it for rendering
   const saveQueue = useMemo(
     () =>
-      new SaveQueue(
-        (s) => profileService.saveSession(s, s.profile),
-        setSaveFailed,
-        () => setSessionStale(true),
-      ),
-    [profileService],
+      new SaveQueue({
+        save: announced((s) => profileService.saveSession(s, s.profile)),
+        load: (s) => profileService.loadNewest(s),
+        onChange: setSession,
+        onFailedChange: setSaveFailed,
+        onStale: () => setSessionStale(true),
+      }),
+    [profileService, announced],
   );
 
   const refreshProfileCount = useCallback(async () => {
@@ -367,7 +386,7 @@ export function AppProvider({
                 remembered.key,
               );
               if (active) {
-                sessionRef.current = restored;
+                saveQueue.open(restored);
                 setSession(restored);
                 devicePrefs.setLastUsername(restored.profile.username);
                 setLastUsername(restored.profile.username);
@@ -385,7 +404,33 @@ export function AppProvider({
     return () => {
       active = false;
     };
-  }, [profileService, biometricService, devicePrefs, rememberedStorage, isAndroidApp]);
+  }, [
+    profileService,
+    biometricService,
+    devicePrefs,
+    rememberedStorage,
+    isAndroidApp,
+    saveQueue,
+  ]);
+
+  /**
+   * Loads what other tabs have saved: at once while this tab is visible, otherwise when the
+   * user returns to it. The latter also covers messages a suspended tab has missed.
+   */
+  useEffect(() => {
+    if (isAndroidApp) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void saveQueue.refresh();
+    };
+    const unsubscribe = tabSync.subscribe((profileId) => {
+      if (profileId === saveQueue.session?.profile.id) refresh();
+    });
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [isAndroidApp, tabSync, saveQueue]);
 
   // Synchronize i18next language with active user's preference or pre-auth language selector
   const activeLanguage = session?.profile.preferences.language ?? preAuthLanguage;
@@ -437,9 +482,9 @@ export function AppProvider({
   );
 
   const playSound = useCallback((effect: SoundEffectType) => {
-    const enabled = sessionRef.current?.profile.preferences.soundEnabled ?? true;
+    const enabled = saveQueue.session?.profile.preferences.soundEnabled ?? true;
     playSoundEffect(effect, enabled);
-  }, []);
+  }, [saveQueue]);
 
   /**
    * Applies an immutable transform to the active profile, updates React state immediately
@@ -448,22 +493,7 @@ export function AppProvider({
    * memory and `SaveErrorBanner` offers a retry.
    */
   const mutateProfile = useCallback(
-    (updater: (current: UserProfileData) => UserProfileData): Promise<boolean> => {
-      const currentSession = sessionRef.current;
-      if (!currentSession) {
-        return Promise.resolve(false);
-      }
-
-      const nextProfile = updater(currentSession.profile);
-      const optimisticSession: UnlockedSession = {
-        ...currentSession,
-        profile: nextProfile,
-      };
-      sessionRef.current = optimisticSession;
-      setSession(optimisticSession);
-
-      return saveQueue.enqueue(optimisticSession);
-    },
+    (edit: ProfileEdit): Promise<boolean> => saveQueue.edit(edit),
     [saveQueue],
   );
 
@@ -474,7 +504,7 @@ export function AppProvider({
    */
   const prepareToLeaveSession = useCallback(
     async (reason: LeaveReason): Promise<boolean> => {
-      if (!sessionRef.current || (await saveQueue.flush())) return true;
+      if (!saveQueue.session || (await saveQueue.flush())) return true;
       return new Promise<boolean>((resolve) => setLeavePrompt({ reason, resolve }));
     },
     [saveQueue],
@@ -491,8 +521,7 @@ export function AppProvider({
   const replaceSession = useCallback(
     (next: UnlockedSession | null) => {
       // Anything still unsaved here was explicitly discarded in `UnsavedChangesDialog`
-      saveQueue.discard();
-      sessionRef.current = next;
+      saveQueue.open(next);
       setSession(next);
       setSessionStale(false);
       draftMealNamesRef.current.clear();
@@ -608,11 +637,11 @@ export function AppProvider({
   }, [replaceSession, devicePrefs, refreshProfileCount]);
 
   const saveBackup = useCallback(async (): Promise<BackupSaveResult> => {
-    const active = sessionRef.current;
+    const active = saveQueue.session;
     if (!active) throw new Error('No active profile');
     const contents = await createBackup(active, __APP_VERSION__);
     return backupFileService.save(backupFileName(toDateKey(today)), contents);
-  }, [backupFileService, today]);
+  }, [backupFileService, saveQueue, today]);
 
   const readBackup = useCallback(
     (file: File) => readBackupFile(file, minBackupIterations(pbkdf2Iterations)),
@@ -627,7 +656,7 @@ export function AppProvider({
       const conflict = await profileService.findRestoreConflict(
         opened,
         password,
-        sessionRef.current?.profile.id ?? null,
+        saveQueue.session?.profile.id ?? null,
       );
       return { profile: opened, password, conflict };
     },
@@ -660,12 +689,13 @@ export function AppProvider({
       await saveQueue.runExclusive(async () => {
         const restored =
           choice.mode === 'replace'
-            ? await profileService.restoreOverExisting(profile, password, choice.keySalt)
+            ? await profileService.restoreOverExisting(profile, password, choice.version)
             : await profileService.restoreAsNew(
                 profile,
                 password,
                 choice.mode === 'copy' ? choice.username : undefined,
               );
+        tabSync.notifyChanged(restored.profile.id);
         replaceSession(restored);
         setPendingBiometricSetup(false);
         setBiometricEnabledForCurrentUser(false);
@@ -688,6 +718,7 @@ export function AppProvider({
       prepareToLeaveSession,
       saveQueue,
       profileService,
+      tabSync,
       replaceSession,
       devicePrefs,
       isAndroidApp,
@@ -704,7 +735,7 @@ export function AppProvider({
   const runAccountTask = useCallback(
     <T,>(task: (active: UnlockedSession) => Promise<T>): Promise<T> =>
       saveQueue.runExclusive(async () => {
-        const active = sessionRef.current;
+        const active = saveQueue.session;
         if (!active) throw new Error('No active profile');
         try {
           return await task(active);
@@ -720,15 +751,12 @@ export function AppProvider({
     (currentPassword: string, newPassword: string) =>
       runAccountTask(async (active) => {
         await profileService.verifyPassword(active, currentPassword);
-        const latest = sessionRef.current ?? active;
-        const changed = await profileService.changePassword(latest, newPassword);
+        const newKey = await profileService.createPasswordKey(newPassword);
+        // Stores the newest profile, including edits made here or in another tab meanwhile
+        await saveQueue.store(announced((s) => profileService.saveWithKey(s, newKey)));
 
-        // Edits made while the key was derived are kept and saved next, with the new key
-        const next = { ...changed, profile: sessionRef.current?.profile ?? changed.profile };
-        saveQueue.adoptKey(changed);
-        sessionRef.current = next;
-        setSession(next);
-
+        const next = saveQueue.session;
+        if (!next) throw new Error('No active profile');
         if (!isAndroidApp) {
           await updateRememberedKey(next);
           return { biometricsRemoved: false };
@@ -743,6 +771,7 @@ export function AppProvider({
       runAccountTask,
       profileService,
       saveQueue,
+      announced,
       isAndroidApp,
       updateRememberedKey,
       biometricService,
@@ -756,6 +785,7 @@ export function AppProvider({
         await profileService.verifyPassword(active, password);
         const { id, username } = active.profile;
         await profileService.deleteProfile(id);
+        tabSync.notifyChanged(id);
 
         // From here on the profile is gone, so cleaning up must not report a failure.
         // Everything below belongs to all users of the device and is only cleared for this one.
@@ -784,6 +814,7 @@ export function AppProvider({
     [
       runAccountTask,
       profileService,
+      tabSync,
       isAndroidApp,
       biometricService,
       rememberedStorage,
@@ -794,7 +825,7 @@ export function AppProvider({
   );
 
   const enableBiometricsForCurrentUser = useCallback(async (): Promise<BiometricEnrollResult> => {
-    const active = sessionRef.current;
+    const active = saveQueue.session;
     if (!active || !isAndroidApp || !biometricAvailable) {
       return { enrolled: false, cancelled: false };
     }
@@ -810,14 +841,14 @@ export function AppProvider({
       setBiometricEnabledForCurrentUser(true);
     }
     return result;
-  }, [isAndroidApp, biometricAvailable, profileService, biometricService]);
+  }, [isAndroidApp, biometricAvailable, profileService, biometricService, saveQueue]);
 
   const disableBiometricsForCurrentUser = useCallback(async (): Promise<void> => {
-    const active = sessionRef.current;
+    const active = saveQueue.session;
     if (!active || !isAndroidApp) return;
     await biometricService.unenroll(active.profile.id);
     setBiometricEnabledForCurrentUser(false);
-  }, [isAndroidApp, biometricService]);
+  }, [isAndroidApp, biometricService, saveQueue]);
 
   const completeBiometricSetup = useCallback(
     async (enable: boolean) => {
@@ -910,31 +941,32 @@ export function AppProvider({
     [mutateProfile],
   );
 
+  /**
+   * Adds a meal or renames an existing one. The foods of an existing meal are only changed by
+   * portion edits, so a rename cannot undo what another tab did to them.
+   */
   const upsertMeal = useCallback(
     async (dateKey: string, meal: Meal) => {
       return mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
-        const existingIndex = existingLog.meals.findIndex((m) => m.id === meal.id);
 
-        // Preserve `isUnmodifiedFavorite` only when neither name nor portions changed
-        let resolvedMeal = meal;
-        if (existingIndex >= 0) {
-          const prevMeal = existingLog.meals[existingIndex];
-          if (prevMeal.isUnmodifiedFavorite) {
-            const nameChanged = meal.name.trim() !== prevMeal.name.trim();
-            const portionsChanged = !arePortionListsEquivalent(prevMeal.portions, meal.portions);
-            resolvedMeal = {
-              ...meal,
-              isUnmodifiedFavorite: !nameChanged && !portionsChanged,
-            };
-          }
-        }
-
-        // Update in place if editing an existing meal; append to the end when adding a new meal
-        const nextMeals =
-          existingIndex >= 0
-            ? existingLog.meals.map((m, idx) => (idx === existingIndex ? resolvedMeal : m))
-            : [...existingLog.meals, resolvedMeal];
+        const rename = (existing: Meal): Meal => {
+          const name = meal.isAutoNamed
+            ? resolveAutoMealName(meal.id, existing.portions, existingLog.meals)
+            : meal.name;
+          return {
+            ...existing,
+            name,
+            isAutoNamed: meal.isAutoNamed,
+            ...(existing.isUnmodifiedFavorite
+              ? { isUnmodifiedFavorite: name.trim() === existing.name.trim() }
+              : {}),
+            updatedAt: meal.updatedAt,
+          };
+        };
+        const nextMeals = existingLog.meals.some((m) => m.id === meal.id)
+          ? existingLog.meals.map((m) => (m.id === meal.id ? rename(m) : m))
+          : [...existingLog.meals, meal];
 
         // The food cache is only updated by portion edits: this meal may be old, and its
         // values must not replace newer ones.
@@ -987,10 +1019,13 @@ export function AppProvider({
       portion: FoodPortion,
       fallbackMealName?: string,
     ) => {
+      // Read once: the draft is gone when the edit has to be repeated on a newer version
+      const draftName =
+        draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
+      const now = new Date().toISOString();
       return mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
         const mealIndex = existingLog.meals.findIndex((m) => m.id === mealId);
-        const now = new Date().toISOString();
 
         let nextMeals: Meal[];
         let previousPortion: FoodPortion | undefined;
@@ -1002,9 +1037,6 @@ export function AppProvider({
             portionIndex >= 0
               ? targetMeal.portions.map((p, idx) => (idx === portionIndex ? portion : p))
               : [...targetMeal.portions, portion];
-
-          const draftName =
-            draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
 
           let nextName = targetMeal.name;
           let nextIsAutoNamed = targetMeal.isAutoNamed;
@@ -1039,12 +1071,10 @@ export function AppProvider({
           nextMeals = existingLog.meals.map((m, idx) => (idx === mealIndex ? updatedMeal : m));
         } else {
           // Meal does not exist yet: create it and append it to the end of the day's meals
-          const customName =
-            draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
-          const isAutoNamed = customName.length === 0;
+          const isAutoNamed = draftName.length === 0;
           const resolvedName = isAutoNamed
             ? resolveAutoMealName(mealId, [portion], existingLog.meals)
-            : customName;
+            : draftName;
 
           const newMeal: Meal = {
             id: mealId,
@@ -1129,11 +1159,13 @@ export function AppProvider({
       const trimmedName = name.trim();
       if (!trimmedName) return null;
 
+      // Created once, so the returned IDs stay valid if the edit has to be repeated
+      const newId = generateId();
+      const now = new Date().toISOString();
+      const clonedPortions = clonePortions(portions);
       let savedFavorite: FavoriteMeal | null = null;
       const stored = await mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
-        const now = new Date().toISOString();
-        const clonedPortions = clonePortions(portions);
 
         let nextFavorites: FavoriteMeal[];
         const overwriteIndex = overwriteId
@@ -1153,7 +1185,7 @@ export function AppProvider({
           );
         } else {
           savedFavorite = {
-            id: generateId(),
+            id: newId,
             name: trimmedName,
             portions: clonedPortions,
             createdAt: now,
@@ -1182,20 +1214,26 @@ export function AppProvider({
   }, []);
 
   /**
-   * Creates or updates a favourite meal from the dedicated Favourite Editor.
+   * Creates or renames a favourite meal from the dedicated Favourite Editor. Like for meals,
+   * the foods of an existing favourite are only changed by portion edits.
    * If `overwriteExistingId` is provided (when renaming onto another favourite and
    * confirming overwrite), replaces that conflicting entry and removes any duplicate ID.
    */
   const upsertFavoriteMeal = useCallback(
     async (favorite: FavoriteMeal, overwriteExistingId?: string) => {
       discardFavoriteDraft(favorite.id);
+      const now = new Date().toISOString();
+      const clonedPortions = clonePortions(favorite.portions);
       return mutateProfile((profile) => {
         const existingFavorites = profile.favoriteMeals ?? [];
-        const now = new Date().toISOString();
         const trimmedName = favorite.name.trim();
+        // Another tab may have deleted the favourite that was to be overwritten
+        const overwrites =
+          overwriteExistingId !== favorite.id &&
+          existingFavorites.some((f) => f.id === overwriteExistingId);
 
         let nextFavorites: FavoriteMeal[];
-        if (overwriteExistingId && overwriteExistingId !== favorite.id) {
+        if (overwrites) {
           // Overwrite the conflicting favourite with the edited content and drop the old source ID
           nextFavorites = existingFavorites
             .filter((f) => f.id !== favorite.id)
@@ -1204,22 +1242,16 @@ export function AppProvider({
                 ? {
                     ...f,
                     name: trimmedName,
-                    portions: clonePortions(favorite.portions),
+                    portions: clonedPortions,
                     updatedAt: now,
                   }
                 : f,
             );
         } else {
-          const existingIndex = existingFavorites.findIndex((f) => f.id === favorite.id);
-          const normalizedFavorite: FavoriteMeal = {
-            ...favorite,
-            name: trimmedName,
-            updatedAt: now,
-          };
-          nextFavorites =
-            existingIndex >= 0
-              ? existingFavorites.map((f, idx) => (idx === existingIndex ? normalizedFavorite : f))
-              : [...existingFavorites, normalizedFavorite];
+          const changes = { name: trimmedName, updatedAt: now };
+          nextFavorites = existingFavorites.some((f) => f.id === favorite.id)
+            ? existingFavorites.map((f) => (f.id === favorite.id ? { ...f, ...changes } : f))
+            : [...existingFavorites, { ...favorite, ...changes }];
         }
 
         return {
@@ -1257,7 +1289,7 @@ export function AppProvider({
           ? portions.map((p) => (p.id === portion.id ? portion : p))
           : [...portions, portion];
       const now = new Date().toISOString();
-      const isStored = sessionRef.current?.profile.favoriteMeals?.some((f) => f.id === favoriteId);
+      const isStored = saveQueue.session?.profile.favoriteMeals?.some((f) => f.id === favoriteId);
 
       if (!isStored) {
         const previousPortion = favoriteDrafts[favoriteId]?.find((p) => p.id === portion.id);
@@ -1285,7 +1317,7 @@ export function AppProvider({
         };
       });
     },
-    [mutateProfile, favoriteDrafts],
+    [mutateProfile, favoriteDrafts, saveQueue],
   );
 
   const deleteFavoritePortion = useCallback(
@@ -1324,13 +1356,12 @@ export function AppProvider({
    */
   const addFavoriteMealToDay = useCallback(
     async (dateKey: string, favoriteId: string): Promise<Meal | null> => {
-      let createdMeal: Meal | null = null;
-      const stored = await mutateProfile((profile) => {
-        const favorite = (profile.favoriteMeals ?? []).find((f) => f.id === favoriteId);
-        if (!favorite) return profile;
+      const favorite = saveQueue.session?.profile.favoriteMeals?.find((f) => f.id === favoriteId);
+      if (!favorite) return null;
 
-        const now = new Date().toISOString();
-        createdMeal = cloneFavoriteToMeal(favorite, now);
+      // Copied once, so the meal stays the same if the edit has to be repeated
+      const createdMeal = cloneFavoriteToMeal(favorite, new Date().toISOString());
+      const stored = await mutateProfile((profile) => {
         const existingLog = profile.logs[dateKey] ?? { date: dateKey, meals: [] };
 
         return {
@@ -1346,7 +1377,7 @@ export function AppProvider({
       });
       return stored ? createdMeal : null;
     },
-    [mutateProfile],
+    [mutateProfile, saveQueue],
   );
 
   const getDraftMealName = useCallback(
@@ -1432,7 +1463,7 @@ export function AppProvider({
           return;
         }
 
-        if (sessionRef.current !== null) {
+        if (saveQueue.session !== null) {
           const now = Date.now();
           if (lastRootBackAtRef.current > 0 && now - lastRootBackAtRef.current <= exitConfirmWindowMs) {
             clearExitToastTimers();
@@ -1476,7 +1507,7 @@ export function AppProvider({
       clearExitToastTimers();
       if (unsubscribe) unsubscribe();
     };
-  }, [appNavigationService, exitConfirmWindowMs, clearExitToastTimers]);
+  }, [appNavigationService, exitConfirmWindowMs, clearExitToastTimers, saveQueue]);
 
   const value = useMemo<AppContextValue>(
     () => ({

@@ -14,6 +14,32 @@ export class StaleSessionError extends Error {
 }
 
 /**
+ * Another browser tab has saved the profile with the same key since this version was loaded.
+ * The newest version has to be loaded before trying again.
+ */
+export class RevisionConflictError extends Error {
+  constructor(message = 'The stored profile has a newer version') {
+    super(message);
+    this.name = 'RevisionConflictError';
+  }
+}
+
+/**
+ * Identifies one stored version of a profile. Every save creates a random IV, so no counter is
+ * needed, and saves by a tab that still runs an older app version are recognised as well.
+ */
+export type ProfileVersion = Pick<EncryptedProfileRecord, 'keySalt' | 'iv'>;
+
+/** Throws unless the stored profile is still the expected version. */
+function requireVersion(
+  current: EncryptedProfileRecord | undefined,
+  expected: ProfileVersion,
+): void {
+  if (current?.keySalt !== expected.keySalt) throw new StaleSessionError();
+  if (current.iv !== expected.iv) throw new RevisionConflictError();
+}
+
+/**
  * Storage abstraction decoupled from UI and domain logic.
  *
  * Currently backed locally by IndexedDB (`IndexedDbStorageAdapter`), while keeping
@@ -27,11 +53,12 @@ export interface StorageAdapter {
   /** Stores a profile, replacing any existing one with the same ID */
   saveProfile(record: EncryptedProfileRecord): Promise<void>;
   /**
-   * Replaces a stored profile only if it still exists with `expectedKeySalt`; otherwise throws
-   * `StaleSessionError`. Check and write must be atomic, so an outdated session can neither
-   * bring back a deleted profile nor undo a password change.
+   * Replaces a stored profile only if it is still the `expected` version. Throws
+   * `StaleSessionError` if it was deleted or got another key, and `RevisionConflictError` if it
+   * was saved again. Check and write must be atomic, so an outdated session can neither bring
+   * back a deleted profile, nor undo a password change or the edits of another tab.
    */
-  updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void>;
+  updateProfile(record: EncryptedProfileRecord, expected: ProfileVersion): Promise<void>;
   deleteProfile(id: string): Promise<void>;
   countProfiles(): Promise<number>;
 }
@@ -82,14 +109,16 @@ export class IndexedDbStorageAdapter implements StorageAdapter {
     await db.put(STORE_NAME, record);
   }
 
-  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
+  async updateProfile(record: EncryptedProfileRecord, expected: ProfileVersion): Promise<void> {
     const db = await this.getDb();
     // Only await requests of this transaction here: it commits by itself as soon as it is idle
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const current = await tx.store.get(record.id);
-    if (current?.keySalt !== expectedKeySalt) {
+    try {
+      requireVersion(current, expected);
+    } catch (error) {
       await tx.done;
-      throw new StaleSessionError();
+      throw error;
     }
     await Promise.all([tx.store.put(record), tx.done]);
   }
@@ -125,8 +154,8 @@ export class MemoryStorageAdapter implements StorageAdapter {
     this.store.set(record.id, { ...record });
   }
 
-  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
-    if (this.store.get(record.id)?.keySalt !== expectedKeySalt) throw new StaleSessionError();
+  async updateProfile(record: EncryptedProfileRecord, expected: ProfileVersion): Promise<void> {
+    requireVersion(this.store.get(record.id), expected);
     this.store.set(record.id, { ...record });
   }
 

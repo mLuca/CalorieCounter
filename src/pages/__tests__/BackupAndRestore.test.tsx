@@ -10,6 +10,7 @@ import {
   PASSWORD,
   TODAY_KEY,
   USERNAME,
+  changePasswordElsewhere,
   makeMeal,
   makePortion,
   mountSeeded,
@@ -217,7 +218,7 @@ describe('restoring a backup', () => {
     });
     await save(user);
     await screen.findByRole('status');
-    await service.changePassword(await service.authenticate(USERNAME, PASSWORD), 'new-pass');
+    await changePasswordElsewhere(service, 'new-pass');
     await user.click(screen.getByRole('button', { name: 'Abmelden / Sperren' }));
     await screen.findByLabelText('Passwort');
 

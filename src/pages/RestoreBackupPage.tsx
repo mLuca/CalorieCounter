@@ -19,8 +19,12 @@ import {
   ValidationError,
   requireValidUsername,
 } from '../services/profileService';
-import { StaleSessionError } from '../services/storage/StorageAdapter';
+import { RevisionConflictError, StaleSessionError } from '../services/storage/StorageAdapter';
 import { toDateKey } from '../utils/dates';
+
+/** The stored profile is no longer the one the user has decided about */
+const hasChangedMeanwhile = (error: unknown) =>
+  error instanceof StaleSessionError || error instanceof RevisionConflictError;
 
 const CARD_CLASS =
   'space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900';
@@ -71,7 +75,7 @@ export function RestoreBackupPage() {
     if (err instanceof InvalidCredentialsError) return t('restore.errors.wrongPassword');
     if (err instanceof UsernameTakenError) return t('auth.errors.usernameTaken');
     if (err instanceof ValidationError) return t('auth.errors.usernameTooShort');
-    if (err instanceof StaleSessionError) return t('restore.errors.changedMeanwhile');
+    if (hasChangedMeanwhile(err)) return t('restore.errors.changedMeanwhile');
     return t('restore.errors.generic');
   };
 
@@ -86,7 +90,7 @@ export function RestoreBackupPage() {
       playSound('error');
       setError(describeError(err));
       // The situation on the device is different now, so it has to be checked again
-      if (err instanceof StaleSessionError) setOpened(null);
+      if (hasChangedMeanwhile(err)) setOpened(null);
     } finally {
       setBusy(false);
     }
@@ -267,7 +271,7 @@ export function RestoreBackupPage() {
         onConfirm={() => {
           setConfirmReplace(false);
           if (!opened || !replaceable) return;
-          void run(() => restore(opened, { mode: 'replace', keySalt: replaceable.keySalt }));
+          void run(() => restore(opened, { mode: 'replace', version: replaceable.version }));
         }}
       />
 

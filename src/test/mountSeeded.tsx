@@ -9,7 +9,7 @@ import {
   MemoryDevicePrefsStorage,
   MemoryRememberedSessionStorage,
 } from '../services/sessionStorage';
-import { MemoryStorageAdapter } from '../services/storage/StorageAdapter';
+import { MemoryStorageAdapter, type ProfileVersion } from '../services/storage/StorageAdapter';
 import type {
   CachedFoodItem,
   EncryptedProfileRecord,
@@ -50,15 +50,21 @@ export class ControllableStorage extends MemoryStorageAdapter {
     return super.saveProfile(record);
   }
 
-  async updateProfile(record: EncryptedProfileRecord, expectedKeySalt: string): Promise<void> {
+  async updateProfile(record: EncryptedProfileRecord, expected: ProfileVersion): Promise<void> {
     await this.beforeWrite();
-    return super.updateProfile(record, expectedKeySalt);
+    return super.updateProfile(record, expected);
   }
 
   async deleteProfile(id: string): Promise<void> {
     await this.beforeWrite();
     return super.deleteProfile(id);
   }
+}
+
+/** Changes the password like another browser tab would */
+export async function changePasswordElsewhere(service: ProfileService, newPassword: string) {
+  const session = await service.authenticate(USERNAME, PASSWORD);
+  return service.saveWithKey(session, await service.createPasswordKey(newPassword));
 }
 
 export function makePortion(id: string, name: string, calories: number): FoodPortion {
@@ -124,27 +130,31 @@ export async function mountSeeded({
   storage.writeCount = 0;
   await beforeMount?.(storage, session.profile.id);
 
-  const view = render(
-    <AppProvider
-      storageAdapter={storage}
-      devicePrefsStorage={devicePrefs}
-      rememberedSessionStorage={rememberedSession}
-      pbkdf2Iterations={FAST_ITERATIONS}
-      todayOverride={today ?? undefined}
-      {...props}
-    >
-      <MemoryRouter initialEntries={[path]}>
-        <AppRoutes />
-        {extra}
-      </MemoryRouter>
-    </AppProvider>,
-  );
+  /** Starts the app (again) on the same storage, like opening it in another browser tab */
+  const openTab = (tabPath = path) =>
+    render(
+      <AppProvider
+        storageAdapter={storage}
+        devicePrefsStorage={devicePrefs}
+        rememberedSessionStorage={rememberedSession}
+        pbkdf2Iterations={FAST_ITERATIONS}
+        todayOverride={today ?? undefined}
+        {...props}
+      >
+        <MemoryRouter initialEntries={[tabPath]}>
+          <AppRoutes />
+          {extra}
+        </MemoryRouter>
+      </AppProvider>,
+    );
+  const view = openTab();
 
   /** Decrypts what is actually stored, independent of the app's in-memory state */
   const readStored = async () => (await service.authenticate(USERNAME, PASSWORD)).profile;
 
   return {
     ...view,
+    openTab,
     storage,
     service,
     readStored,

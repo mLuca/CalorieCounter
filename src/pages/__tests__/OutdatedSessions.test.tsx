@@ -8,7 +8,13 @@ import { AppProvider } from '../../context/AppContext';
 import { MockBiometricService } from '../../services/biometricService';
 import { ProfileService } from '../../services/profileService';
 import { MemoryDevicePrefsStorage } from '../../services/sessionStorage';
-import { ControllableStorage, PASSWORD, USERNAME, mountSeeded } from '../../test/mountSeeded';
+import {
+  ControllableStorage,
+  PASSWORD,
+  USERNAME,
+  changePasswordElsewhere,
+  mountSeeded,
+} from '../../test/mountSeeded';
 
 async function editSettings(user: UserEvent) {
   await user.click(await screen.findByRole('radio', { name: 'Dunkel' }));
@@ -19,7 +25,7 @@ describe('a profile changed in another tab', () => {
     const user = userEvent.setup();
     const { service, rememberedSession } = await mountSeeded({ path: '/settings' });
     await screen.findByLabelText(/Kalorienlimit/);
-    await service.changePassword(await service.authenticate(USERNAME, PASSWORD), 'new-pass');
+    await changePasswordElsewhere(service, 'new-pass');
 
     await editSettings(user);
     const dialog = await screen.findByRole('alertdialog', { name: 'Bitte erneut anmelden' });
