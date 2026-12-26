@@ -42,6 +42,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // Only this checkout: worktrees below .claude/ contain copies of all tests
+    include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
     css: true,
     // The longest end-to-end UI flows take almost 5 s (the default limit) on their own
