@@ -20,15 +20,7 @@ import {
   type UserProfileData,
 } from '../types/models';
 import { InvalidCredentialsError, normalizeUsername } from '../services/crypto';
-import {
-  createDefaultAppNavigationService,
-  type AppNavigationService,
-} from '../services/appNavigationService';
-import {
-  createDefaultBiometricService,
-  type BiometricEnrollResult,
-  type BiometricService,
-} from '../services/biometricService';
+import type { BiometricEnrollResult } from '../services/biometricService';
 import {
   backupFileName,
   createBackup,
@@ -37,15 +29,12 @@ import {
   readBackupFile,
   type BackupFile,
 } from '../services/backup';
-import {
-  createDefaultBackupFileService,
-  type BackupFileService,
-  type BackupSaveResult,
-} from '../services/backupFileService';
+import type { BackupSaveResult } from '../services/backupFileService';
 import { ExitBackToast } from '../components/ExitBackToast';
 import { SaveErrorBanner } from '../components/SaveErrorBanner';
 import { StaleSessionDialog } from '../components/StaleSessionDialog';
 import { UnsavedChangesDialog, type LeaveReason } from '../components/UnsavedChangesDialog';
+import { useAppServices, type AppServiceOverrides } from '../hooks/useAppServices';
 import { useAutoLock } from '../hooks/useAutoLock';
 import { useLatestRef } from '../hooks/useLatestRef';
 import { useProfileEdits } from '../hooks/useProfileEdits';
@@ -55,30 +44,11 @@ import {
   searchFoodsByQuery,
   type FoodLookupResult,
 } from '../services/foodFinder';
-import {
-  ProfileService,
-  type RestoreConflict,
-  type UnlockedSession,
-} from '../services/profileService';
-import { SaveQueue, type SaveSession } from '../services/saveQueue';
-import {
-  createDefaultDevicePrefsStorage,
-  createDefaultRememberedSessionStorage,
-  type DevicePrefsStorage,
-  type RememberedSessionStorage,
-} from '../services/sessionStorage';
+import type { RestoreConflict, UnlockedSession } from '../services/profileService';
+import { SaveQueue } from '../services/saveQueue';
 import { playSoundEffect, type SoundEffectType } from '../services/sound';
-import {
-  createDefaultSystemBarsService,
-  type SystemBarsService,
-} from '../services/systemBarsService';
-import {
-  StaleSessionError,
-  createDefaultStorageAdapter,
-  type ProfileVersion,
-  type StorageAdapter,
-} from '../services/storage/StorageAdapter';
-import { createDefaultTabSyncService, type TabSyncService } from '../services/tabSyncService';
+import { StaleSessionError, type ProfileVersion } from '../services/storage/StorageAdapter';
+import { announced } from '../services/tabSyncService';
 import { isIdleTooLong } from '../utils/autoLock';
 import { toDateKey } from '../utils/dates';
 
@@ -95,6 +65,14 @@ export interface OpenedBackup {
 
 /** Why biometric login is offered right after signing in */
 export type BiometricSetupReason = 'newProfile' | 'strongerKey';
+
+/** Sign-in flags that belong to a session and change together with it */
+interface SessionFlags {
+  /** The profile can be unlocked with biometrics */
+  biometricsEnabled: boolean;
+  /** Offers to set up biometrics right after signing in */
+  biometricSetup?: BiometricSetupReason | null;
+}
 
 export type RestoreChoice =
   | { mode: 'add' }
@@ -197,18 +175,9 @@ export interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-export interface AppProviderProps {
+export interface AppProviderProps extends AppServiceOverrides {
   children: React.ReactNode;
-  storageAdapter?: StorageAdapter;
-  devicePrefsStorage?: DevicePrefsStorage;
-  rememberedSessionStorage?: RememberedSessionStorage;
-  biometricService?: BiometricService;
-  appNavigationService?: AppNavigationService;
-  systemBarsService?: SystemBarsService;
-  backupFileService?: BackupFileService;
-  tabSyncService?: TabSyncService;
   exitConfirmWindowMs?: number;
-  pbkdf2Iterations?: number;
   todayOverride?: Date;
   lookupBarcodeOverride?: (barcode: string) => Promise<FoodLookupResult>;
   searchFoodsOverride?: (query: string) => Promise<FoodLookupResult[]>;
@@ -231,62 +200,24 @@ function applyThemeToDocument(theme: ThemeMode): void {
 
 export function AppProvider({
   children,
-  storageAdapter,
-  devicePrefsStorage: devicePrefsOverride,
-  rememberedSessionStorage: rememberedOverride,
-  biometricService: biometricOverride,
-  appNavigationService: appNavigationOverride,
-  systemBarsService: systemBarsOverride,
-  backupFileService: backupFileOverride,
-  tabSyncService: tabSyncOverride,
   exitConfirmWindowMs = 2000,
-  pbkdf2Iterations,
   todayOverride,
   lookupBarcodeOverride,
   searchFoodsOverride,
+  ...serviceOverrides
 }: AppProviderProps) {
-  const biometricService = useMemo(
-    () => biometricOverride ?? createDefaultBiometricService(),
-    [biometricOverride],
-  );
-  const appNavigationService = useMemo(
-    () => appNavigationOverride ?? createDefaultAppNavigationService(),
-    [appNavigationOverride],
-  );
-  const systemBarsService = useMemo(
-    () => systemBarsOverride ?? createDefaultSystemBarsService(),
-    [systemBarsOverride],
-  );
-  const backupFileService = useMemo(
-    () => backupFileOverride ?? createDefaultBackupFileService(),
-    [backupFileOverride],
-  );
-  const tabSync = useMemo(
-    () => tabSyncOverride ?? createDefaultTabSyncService(),
-    [tabSyncOverride],
-  );
-  const isAndroidApp = biometricService.isAndroidApp();
-
-  const devicePrefs = useMemo(
-    () => devicePrefsOverride ?? createDefaultDevicePrefsStorage(),
-    [devicePrefsOverride],
-  );
-  const rememberedStorage = useMemo(
-    () => rememberedOverride ?? createDefaultRememberedSessionStorage(),
-    [rememberedOverride],
-  );
-
-  // Keys stay non-extractable on Web; on Android native builds they are extractable solely
-  // to seal into hardware-backed Android Keystore when the user activates biometrics.
-  const profileService = useMemo(
-    () =>
-      new ProfileService(
-        storageAdapter ?? createDefaultStorageAdapter(),
-        pbkdf2Iterations,
-        isAndroidApp,
-      ),
-    [storageAdapter, pbkdf2Iterations, isAndroidApp],
-  );
+  const services = useAppServices(serviceOverrides);
+  const {
+    profileService,
+    biometricService,
+    devicePrefs,
+    rememberedStorage,
+    backupFileService,
+    tabSync,
+    appNavigationService,
+    systemBarsService,
+    isAndroidApp,
+  } = services;
 
   const [session, setSession] = useState<UnlockedSession | null>(null);
   const [profileCount, setProfileCount] = useState(0);
@@ -318,34 +249,82 @@ export function AppProvider({
 
   const today = useToday(appNavigationService, todayOverride);
 
-  /** Adds the message to other tabs to a function that stores a session. */
-  const announced = useCallback(
-    (save: SaveSession): SaveSession =>
-      async (current) => {
-        const stored = await save(current);
-        tabSync.notifyChanged(stored.profile.id);
-        return stored;
-      },
-    [tabSync],
-  );
-
   // `saveQueue.session` always is the newest session; `session` follows it for rendering
   const saveQueue = useMemo(
     () =>
       new SaveQueue({
-        save: announced((s) => profileService.saveSession(s, s.profile)),
+        save: announced(tabSync, (s) => profileService.saveSession(s, s.profile)),
         load: (s) => profileService.loadNewest(s),
         onChange: setSession,
         onFailedChange: setSaveFailed,
         onStale: () => setSessionStale(true),
       }),
-    [profileService, announced],
+    // Only the services it uses: a new queue would start without the open session
+    [profileService, tabSync],
   );
 
   const refreshProfileCount = useCallback(async () => {
     const count = await profileService.getProfileCount();
     setProfileCount(count);
   }, [profileService]);
+
+  const {
+    upsertMeal,
+    deleteMeal,
+    upsertPortion,
+    deletePortion,
+    saveFavoriteMeal,
+    upsertFavoriteMeal,
+    deleteFavoriteMeal,
+    upsertFavoritePortion,
+    deleteFavoritePortion,
+    addFavoriteMealToDay,
+    favoriteDrafts,
+    discardFavoriteDraft,
+    getDraftMealName,
+    setDraftMealName,
+    clearDraftMealName,
+    clearDrafts,
+  } = useProfileEdits(saveQueue);
+
+  /** Switches to another session, or to none, and drops the state of the previous one. */
+  const replaceSession = useCallback(
+    (next: UnlockedSession | null, flags: SessionFlags) => {
+      // Anything still unsaved here was explicitly discarded in `UnsavedChangesDialog`
+      saveQueue.open(next);
+      setSession(next);
+      setSessionStale(false);
+      clearDrafts();
+      setBiometricEnabledForCurrentUser(flags.biometricsEnabled);
+      setPendingBiometricSetup(flags.biometricSetup ?? null);
+    },
+    [saveQueue, clearDrafts],
+  );
+
+  /**
+   * The only way to open a session. Everything changes in one step, so pages never see the new
+   * profile with flags of the previous one, and the sign-in page stays open for an offer.
+   */
+  const openSession = useCallback(
+    (next: UnlockedSession, flags: SessionFlags) => {
+      replaceSession(next, flags);
+      devicePrefs.setLastUsername(next.profile.username);
+      setLastUsername(next.profile.username);
+    },
+    [replaceSession, devicePrefs],
+  );
+
+  /**
+   * The only way to close a session. `autoPromptBiometrics` decides whether the sign-in page
+   * asks for biometrics by itself, or only when the user wants to.
+   */
+  const closeSession = useCallback(
+    ({ autoPromptBiometrics }: { autoPromptBiometrics: boolean }) => {
+      replaceSession(null, { biometricsEnabled: false });
+      setShouldAutoPromptBiometric(autoPromptBiometrics);
+    },
+    [replaceSession],
+  );
 
   /**
    * Startup sequence:
@@ -382,10 +361,7 @@ export function AppProvider({
               if (autoLock > 0 && isIdleTooLong(lastUsed, autoLock)) {
                 await rememberedStorage.clearFor(remembered.profileId);
               } else if (active) {
-                saveQueue.open(restored);
-                setSession(restored);
-                devicePrefs.setLastUsername(restored.profile.username);
-                setLastUsername(restored.profile.username);
+                openSession(restored, { biometricsEnabled: false });
               }
             } catch (error) {
               // Only forget a key that no longer fits, not one that could not be tried
@@ -408,7 +384,7 @@ export function AppProvider({
     devicePrefs,
     rememberedStorage,
     isAndroidApp,
-    saveQueue,
+    openSession,
   ]);
 
   /**
@@ -485,31 +461,6 @@ export function AppProvider({
   }, [saveQueue]);
 
   /**
-   * Applies an immutable transform to the active profile, updates React state immediately
-   * for crisp UI responsiveness, and enqueues an AES-256-GCM re-encryption write.
-   * Resolves to `false` (never rejects) when storing failed; the change then stays in
-   * memory and `SaveErrorBanner` offers a retry.
-   */
-  const {
-    upsertMeal,
-    deleteMeal,
-    upsertPortion,
-    deletePortion,
-    saveFavoriteMeal,
-    upsertFavoriteMeal,
-    deleteFavoriteMeal,
-    upsertFavoritePortion,
-    deleteFavoritePortion,
-    addFavoriteMealToDay,
-    favoriteDrafts,
-    discardFavoriteDraft,
-    getDraftMealName,
-    setDraftMealName,
-    clearDraftMealName,
-    clearDrafts,
-  } = useProfileEdits(saveQueue);
-
-  /**
    * Must be called before the active session is replaced or a stored profile is read:
    * waits for pending writes, so nothing is lost and a re-login as the same user never
    * loads outdated data. If saving keeps failing, the user decides how to continue.
@@ -529,29 +480,17 @@ export function AppProvider({
     setLeavePrompt((current) => (current === leavePrompt ? null : current));
   };
 
-  /** Switches to another unlocked session, or to none, dropping state of the previous one. */
-  const replaceSession = useCallback(
-    (next: UnlockedSession | null) => {
-      // Anything still unsaved here was explicitly discarded in `UnsavedChangesDialog`
-      saveQueue.open(next);
-      setSession(next);
-      setSessionStale(false);
-      clearDrafts();
-    },
-    [saveQueue, clearDrafts],
-  );
-
   const createProfile = useCallback(
     async (username: string, password: string, options?: AuthOptions) => {
       if (!(await prepareToLeaveSession('switchUser'))) return false;
       const created = await profileService.createProfile(username, password, {
         language: preAuthLanguage,
       });
-      replaceSession(created);
-      setBiometricEnabledForCurrentUser(false);
-
-      devicePrefs.setLastUsername(created.profile.username);
-      setLastUsername(created.profile.username);
+      openSession(created, {
+        biometricsEnabled: false,
+        // Ask the newly registered Android user whether they want biometric login
+        biometricSetup: isAndroidApp && biometricAvailable ? 'newProfile' : null,
+      });
 
       if (!isAndroidApp) {
         if (options?.rememberMe) {
@@ -562,9 +501,6 @@ export function AppProvider({
         } else {
           await rememberedStorage.clear();
         }
-      } else if (biometricAvailable) {
-        // Ask the newly registered Android user whether they want biometric login
-        setPendingBiometricSetup('newProfile');
       }
 
       await refreshProfileCount();
@@ -572,10 +508,9 @@ export function AppProvider({
     },
     [
       prepareToLeaveSession,
-      replaceSession,
+      openSession,
       profileService,
       preAuthLanguage,
-      devicePrefs,
       isAndroidApp,
       rememberedStorage,
       biometricAvailable,
@@ -604,13 +539,10 @@ export function AppProvider({
         offersBiometrics = biometricAvailable;
       }
 
-      // Set together with the session, so the sign-in page stays open for the offer
-      replaceSession(authenticated);
-      setPendingBiometricSetup(offersBiometrics ? 'strongerKey' : null);
-      setBiometricEnabledForCurrentUser(enrolled);
-
-      devicePrefs.setLastUsername(authenticated.profile.username);
-      setLastUsername(authenticated.profile.username);
+      openSession(authenticated, {
+        biometricsEnabled: enrolled,
+        biometricSetup: offersBiometrics ? 'strongerKey' : null,
+      });
 
       if (!isAndroidApp) {
         if (options?.rememberMe) {
@@ -628,10 +560,9 @@ export function AppProvider({
     },
     [
       prepareToLeaveSession,
-      replaceSession,
+      openSession,
       profileService,
       tabSync,
-      devicePrefs,
       isAndroidApp,
       rememberedStorage,
       biometricService,
@@ -643,15 +574,12 @@ export function AppProvider({
   const logout = useCallback(async (): Promise<boolean> => {
     if (!(await prepareToLeaveSession('signOut'))) return false;
     const profileId = saveQueue.session?.profile.id;
-    replaceSession(null);
-    setPendingBiometricSetup(null);
-    setBiometricEnabledForCurrentUser(false);
     // Avoid immediately popping the biometric prompt again after an explicit sign-out
-    setShouldAutoPromptBiometric(false);
+    closeSession({ autoPromptBiometrics: false });
     // Another tab may have remembered a different profile
     if (profileId) void rememberedStorage.clearFor(profileId);
     return true;
-  }, [prepareToLeaveSession, saveQueue, replaceSession, rememberedStorage]);
+  }, [prepareToLeaveSession, saveQueue, closeSession, rememberedStorage]);
 
   /**
    * Locks the open profile after a time without use. Unlike signing out, this never asks
@@ -667,14 +595,11 @@ export function AppProvider({
 
     leavePromptRef.current?.resolve(false);
     setLeavePrompt(null);
-    replaceSession(null);
-    setPendingBiometricSetup(null);
-    setBiometricEnabledForCurrentUser(false);
     // The user did not ask for this, so make coming back as easy as opening the app
-    setShouldAutoPromptBiometric(true);
+    closeSession({ autoPromptBiometrics: true });
     if (!isAndroidApp) await rememberedStorage.clearFor(lockedId);
     return true;
-  }, [saveQueue, leavePromptRef, replaceSession, isAndroidApp, rememberedStorage]);
+  }, [saveQueue, leavePromptRef, closeSession, isAndroidApp, rememberedStorage]);
 
   /** The limit another tab may have changed, or `null` if the profile is no longer open */
   const loadAutoLockMinutes = useCallback(async () => {
@@ -698,13 +623,10 @@ export function AppProvider({
    * is kept: it is shared by all tabs and may already belong to the changed profile.
    */
   const leaveStaleSession = useCallback(async () => {
-    replaceSession(null);
-    setPendingBiometricSetup(null);
-    setBiometricEnabledForCurrentUser(false);
-    setShouldAutoPromptBiometric(false);
+    closeSession({ autoPromptBiometrics: false });
     setLastUsername(devicePrefs.getLastUsername());
     await refreshProfileCount();
-  }, [replaceSession, devicePrefs, refreshProfileCount]);
+  }, [closeSession, devicePrefs, refreshProfileCount]);
 
   const saveBackup = useCallback(async (): Promise<BackupSaveResult> => {
     const active = saveQueue.session;
@@ -714,8 +636,8 @@ export function AppProvider({
   }, [backupFileService, saveQueue, today]);
 
   const readBackup = useCallback(
-    (file: File) => readBackupFile(file, minBackupIterations(pbkdf2Iterations)),
-    [pbkdf2Iterations],
+    (file: File) => readBackupFile(file, minBackupIterations(serviceOverrides.pbkdf2Iterations)),
+    [serviceOverrides.pbkdf2Iterations],
   );
 
   const unlockBackup = useCallback(
@@ -766,11 +688,7 @@ export function AppProvider({
                 choice.mode === 'copy' ? choice.username : undefined,
               );
         tabSync.notifyChanged(restored.profile.id);
-        replaceSession(restored);
-        setPendingBiometricSetup(null);
-        setBiometricEnabledForCurrentUser(false);
-        devicePrefs.setLastUsername(restored.profile.username);
-        setLastUsername(restored.profile.username);
+        openSession(restored, { biometricsEnabled: false });
 
         if (isAndroidApp) {
           // An enrollment of the replaced version holds a key that no longer fits
@@ -789,8 +707,7 @@ export function AppProvider({
       saveQueue,
       profileService,
       tabSync,
-      replaceSession,
-      devicePrefs,
+      openSession,
       isAndroidApp,
       biometricService,
       rememberedStorage,
@@ -823,7 +740,7 @@ export function AppProvider({
         await profileService.verifyPassword(active, currentPassword);
         const newKey = await profileService.createPasswordKey(newPassword);
         // Stores the newest profile, including edits made here or in another tab meanwhile
-        await saveQueue.store(announced((s) => profileService.saveWithKey(s, newKey)));
+        await saveQueue.store(announced(tabSync, (s) => profileService.saveWithKey(s, newKey)));
 
         const next = saveQueue.session;
         if (!next) throw new Error('No active profile');
@@ -841,7 +758,7 @@ export function AppProvider({
       runAccountTask,
       profileService,
       saveQueue,
-      announced,
+      tabSync,
       isAndroidApp,
       updateRememberedKey,
       biometricService,
@@ -875,11 +792,8 @@ export function AppProvider({
           setProfileCount((count) => Math.max(0, count - 1));
         }
 
-        setPendingBiometricSetup(null);
-        setBiometricEnabledForCurrentUser(false);
-        setShouldAutoPromptBiometric(false);
         // Also drops edits made meanwhile, which could not be stored anymore
-        replaceSession(null);
+        closeSession({ autoPromptBiometrics: false });
       }),
     [
       runAccountTask,
@@ -890,7 +804,7 @@ export function AppProvider({
       rememberedStorage,
       devicePrefs,
       refreshProfileCount,
-      replaceSession,
+      closeSession,
     ],
   );
 
@@ -971,11 +885,7 @@ export function AppProvider({
           profileId,
           unlockResult.secret,
         );
-        replaceSession(authenticated);
-        setBiometricEnabledForCurrentUser(true);
-        setPendingBiometricSetup(null);
-        devicePrefs.setLastUsername(authenticated.profile.username);
-        setLastUsername(authenticated.profile.username);
+        openSession(authenticated, { biometricsEnabled: true });
         return { success: true, cancelled: false };
       } catch (error) {
         // Remove the enrollment if its key no longer fits, but keep it after a storage error
@@ -987,10 +897,9 @@ export function AppProvider({
       isAndroidApp,
       biometricAvailable,
       prepareToLeaveSession,
-      replaceSession,
+      openSession,
       biometricService,
       profileService,
-      devicePrefs,
     ],
   );
 

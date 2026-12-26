@@ -1,3 +1,5 @@
+import type { SaveSession } from './saveQueue';
+
 /**
  * Tells other browser tabs that a stored profile has changed, so they can load it. Only the
  * profile ID is sent: every tab reads the change from the encrypted storage by itself.
@@ -45,4 +47,13 @@ export function createDefaultTabSyncService(): TabSyncService {
   return typeof BroadcastChannel === 'undefined'
     ? new NoopTabSyncService()
     : new BroadcastTabSyncService();
+}
+
+/** Adds the message to other tabs to a function that stores a session. */
+export function announced(tabSync: TabSyncService, save: SaveSession): SaveSession {
+  return async (current) => {
+    const stored = await save(current);
+    tabSync.notifyChanged(stored.profile.id);
+    return stored;
+  };
 }
