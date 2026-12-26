@@ -57,6 +57,9 @@ async function mount(options: MountSeededOptions = {}) {
     props: { devicePrefsStorage: devicePrefs, ...options.props },
   });
   await waitFor(() => expect(app?.isInitializing).toBe(false));
+  // The page can be visible before React has run the effect that records the unlocking. Tests
+  // move the clock right away, which would make the profile look unlocked minutes later.
+  await act(async () => {});
   return { ...view, devicePrefs, app: () => app! };
 }
 

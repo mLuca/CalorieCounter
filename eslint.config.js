@@ -4,8 +4,9 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  // Build output; android/ also contains a copy of the web bundle
-  globalIgnores(['dist/', 'android/', 'coverage/']),
+  // Build output; android/ also contains a copy of the web bundle, and .claude/ may contain
+  // complete copies of the repository (worktrees of other sessions)
+  globalIgnores(['dist/', 'android/', 'coverage/', '.claude/']),
   js.configs.recommended,
   tseslint.configs.recommended,
   reactHooks.configs.flat.recommended,
