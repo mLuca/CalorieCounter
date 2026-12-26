@@ -19,10 +19,7 @@ import {
   type UserPreferences,
   type UserProfileData,
 } from '../types/models';
-import * as favoriteEdits from '../services/favoriteEdits';
-import { cloneFavoriteToMeal, clonePortions } from '../services/favoriteMeals';
-import { InvalidCredentialsError, generateId, normalizeUsername } from '../services/crypto';
-import * as mealEdits from '../services/mealEdits';
+import { InvalidCredentialsError, normalizeUsername } from '../services/crypto';
 import {
   createDefaultAppNavigationService,
   type AppNavigationService,
@@ -51,6 +48,7 @@ import { StaleSessionDialog } from '../components/StaleSessionDialog';
 import { UnsavedChangesDialog, type LeaveReason } from '../components/UnsavedChangesDialog';
 import { useAutoLock } from '../hooks/useAutoLock';
 import { useLatestRef } from '../hooks/useLatestRef';
+import { useProfileEdits } from '../hooks/useProfileEdits';
 import { useToday } from '../hooks/useToday';
 import {
   lookupFoodByBarcode,
@@ -62,7 +60,7 @@ import {
   type RestoreConflict,
   type UnlockedSession,
 } from '../services/profileService';
-import { SaveQueue, type ProfileEdit, type SaveSession } from '../services/saveQueue';
+import { SaveQueue, type SaveSession } from '../services/saveQueue';
 import {
   createDefaultDevicePrefsStorage,
   createDefaultRememberedSessionStorage,
@@ -308,13 +306,11 @@ export function AppProvider({
   const [exitToastFading, setExitToastFading] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [sessionStale, setSessionStale] = useState(false);
-  const [favoriteDrafts, setFavoriteDrafts] = useState<Record<string, FoodPortion[]>>({});
   const [leavePrompt, setLeavePrompt] = useState<{
     reason: LeaveReason;
     resolve: (canLeave: boolean) => void;
   } | null>(null);
 
-  const draftMealNamesRef = useRef<Map<string, string>>(new Map());
   const backHandlersRef = useRef<Array<React.MutableRefObject<() => void>>>([]);
   const lastRootBackAtRef = useRef<number>(0);
   const exitToastFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -494,10 +490,24 @@ export function AppProvider({
    * Resolves to `false` (never rejects) when storing failed; the change then stays in
    * memory and `SaveErrorBanner` offers a retry.
    */
-  const mutateProfile = useCallback(
-    (edit: ProfileEdit): Promise<boolean> => saveQueue.edit(edit),
-    [saveQueue],
-  );
+  const {
+    upsertMeal,
+    deleteMeal,
+    upsertPortion,
+    deletePortion,
+    saveFavoriteMeal,
+    upsertFavoriteMeal,
+    deleteFavoriteMeal,
+    upsertFavoritePortion,
+    deleteFavoritePortion,
+    addFavoriteMealToDay,
+    favoriteDrafts,
+    discardFavoriteDraft,
+    getDraftMealName,
+    setDraftMealName,
+    clearDraftMealName,
+    clearDrafts,
+  } = useProfileEdits(saveQueue);
 
   /**
    * Must be called before the active session is replaced or a stored profile is read:
@@ -526,10 +536,9 @@ export function AppProvider({
       saveQueue.open(next);
       setSession(next);
       setSessionStale(false);
-      draftMealNamesRef.current.clear();
-      setFavoriteDrafts({});
+      clearDrafts();
     },
-    [saveQueue],
+    [saveQueue, clearDrafts],
   );
 
   const createProfile = useCallback(
@@ -993,7 +1002,7 @@ export function AppProvider({
     async (partial: Partial<UserPreferences>) => {
       // A new limit counts from now, also for the other tabs that are about to load it
       if (partial.autoLockMinutes !== undefined) recordActivity();
-      return mutateProfile((profile) => ({
+      return saveQueue.edit((profile) => ({
         ...profile,
         preferences: {
           ...profile.preferences,
@@ -1001,176 +1010,13 @@ export function AppProvider({
         },
       }));
     },
-    [mutateProfile, recordActivity],
-  );
-
-  const upsertMeal = useCallback(
-    (dateKey: string, meal: Meal) => mutateProfile(mealEdits.upsertMeal(dateKey, meal)),
-    [mutateProfile],
-  );
-
-  const deleteMeal = useCallback(
-    (dateKey: string, mealId: string) => mutateProfile(mealEdits.deleteMeal(dateKey, mealId)),
-    [mutateProfile],
-  );
-
-  const upsertPortion = useCallback(
-    (dateKey: string, mealId: string, portion: FoodPortion, fallbackMealName?: string) => {
-      // Read once: the draft is gone when the edit has to be repeated on a newer version
-      const draftName =
-        draftMealNamesRef.current.get(mealId)?.trim() || fallbackMealName?.trim() || '';
-      const now = new Date().toISOString();
-      return mutateProfile(
-        mealEdits.upsertPortion({ dateKey, mealId, portion, draftName, now }),
-      );
-    },
-    [mutateProfile],
-  );
-
-  const deletePortion = useCallback(
-    (dateKey: string, mealId: string, portionId: string) =>
-      mutateProfile(
-        mealEdits.deletePortion(dateKey, mealId, portionId, new Date().toISOString()),
-      ),
-    [mutateProfile],
+    [saveQueue, recordActivity],
   );
 
   const favoriteMeals = useMemo(
     () => session?.profile.favoriteMeals ?? [],
     [session?.profile.favoriteMeals],
   );
-
-  /**
-   * Saves a meal snapshot (name + cloned portions) as a favourite meal.
-   * When `overwriteId` is supplied, updates that existing favourite in place.
-   * Resolves to `null` when the favourite could not be stored.
-   */
-  const saveFavoriteMeal = useCallback(
-    async (
-      name: string,
-      portions: FoodPortion[],
-      overwriteId?: string,
-    ): Promise<FavoriteMeal | null> => {
-      const trimmedName = name.trim();
-      if (!trimmedName) return null;
-
-      // Created once, so the returned IDs stay valid if the edit has to be repeated
-      const snapshot = {
-        newId: generateId(),
-        name: trimmedName,
-        portions: clonePortions(portions),
-        overwriteId,
-        now: new Date().toISOString(),
-      };
-      let savedFavorite: FavoriteMeal | null = null;
-      const stored = await mutateProfile((current) => {
-        const result = favoriteEdits.saveFavorite(current, snapshot);
-        savedFavorite = result.saved;
-        return result.profile;
-      });
-
-      return stored ? savedFavorite : null;
-    },
-    [mutateProfile],
-  );
-
-  const discardFavoriteDraft = useCallback((favoriteId: string) => {
-    setFavoriteDrafts((drafts) => {
-      if (!(favoriteId in drafts)) return drafts;
-      const { [favoriteId]: _discarded, ...others } = drafts;
-      return others;
-    });
-  }, []);
-
-  const upsertFavoriteMeal = useCallback(
-    (favorite: FavoriteMeal, overwriteExistingId?: string) => {
-      discardFavoriteDraft(favorite.id);
-      return mutateProfile(
-        favoriteEdits.upsertFavorite({
-          favorite,
-          overwriteExistingId,
-          portionCopies: clonePortions(favorite.portions),
-          now: new Date().toISOString(),
-        }),
-      );
-    },
-    [mutateProfile, discardFavoriteDraft],
-  );
-
-  const deleteFavoriteMeal = useCallback(
-    (favoriteId: string) => mutateProfile(favoriteEdits.deleteFavorite(favoriteId)),
-    [mutateProfile],
-  );
-
-  /**
-   * Adds or updates a food of a favourite. A new favourite stays a draft until the editor has
-   * checked its name and stores it with `upsertFavoriteMeal`, so neither nameless nor duplicate
-   * entries reach the favourites list. The food itself is cached either way.
-   */
-  const upsertFavoritePortion = useCallback(
-    (favoriteId: string, portion: FoodPortion) => {
-      const now = new Date().toISOString();
-      const isStored = saveQueue.session?.profile.favoriteMeals?.some((f) => f.id === favoriteId);
-      if (isStored) {
-        return mutateProfile(favoriteEdits.upsertFavoritePortion(favoriteId, portion, now));
-      }
-
-      const previousPortion = favoriteDrafts[favoriteId]?.find((p) => p.id === portion.id);
-      setFavoriteDrafts((drafts) => ({
-        ...drafts,
-        [favoriteId]: favoriteEdits.putPortion(drafts[favoriteId] ?? [], portion),
-      }));
-      return mutateProfile(favoriteEdits.cacheDraftPortion(previousPortion, portion, now));
-    },
-    [mutateProfile, favoriteDrafts, saveQueue],
-  );
-
-  const deleteFavoritePortion = useCallback(
-    async (favoriteId: string, portionId: string) => {
-      if (favoriteDrafts[favoriteId]) {
-        setFavoriteDrafts((drafts) => ({
-          ...drafts,
-          [favoriteId]: (drafts[favoriteId] ?? []).filter((p) => p.id !== portionId),
-        }));
-        return true;
-      }
-      return mutateProfile(
-        favoriteEdits.deleteFavoritePortion(favoriteId, portionId, new Date().toISOString()),
-      );
-    },
-    [mutateProfile, favoriteDrafts],
-  );
-
-  /**
-   * Imports an independent deep copy of a favourite meal into the specified day.
-   * Marks the logged meal with `isUnmodifiedFavorite: true` so the UI displays an
-   * outlined star until the user edits it.
-   */
-  const addFavoriteMealToDay = useCallback(
-    async (dateKey: string, favoriteId: string): Promise<Meal | null> => {
-      const favorite = saveQueue.session?.profile.favoriteMeals?.find((f) => f.id === favoriteId);
-      if (!favorite) return null;
-
-      // Copied once, so the meal stays the same if the edit has to be repeated
-      const createdMeal = cloneFavoriteToMeal(favorite, new Date().toISOString());
-      const stored = await mutateProfile(mealEdits.addMeal(dateKey, createdMeal));
-      return stored ? createdMeal : null;
-    },
-    [mutateProfile, saveQueue],
-  );
-
-  const getDraftMealName = useCallback(
-    (mealId: string) => draftMealNamesRef.current.get(mealId),
-    [],
-  );
-
-  const setDraftMealName = useCallback((mealId: string, name: string) => {
-    draftMealNamesRef.current.set(mealId, name);
-  }, []);
-
-  const clearDraftMealName = useCallback((mealId: string) => {
-    draftMealNamesRef.current.delete(mealId);
-  }, []);
 
   const lookupBarcode = useCallback(
     (barcode: string) => {
