@@ -3,6 +3,7 @@ import type {
   FoodPortion,
   UserProfileData,
 } from '../types/models';
+import { hasSameFoodData } from './favoriteMeals';
 import { decodeHtmlEntities } from './foodFinder';
 
 const IGNORED_PLACEHOLDER_NAMES = new Set([
@@ -67,6 +68,21 @@ export function upsertFoodCacheFromPortion(
   return current.some((item) => item.key === key)
     ? current.map((item) => (item.key === key ? nextItem : item))
     : [...current, nextItem];
+}
+
+/**
+ * Returns the food cache after saving a portion. Changing only the amount of an existing
+ * portion leaves it untouched, so editing an old meal cannot bring back outdated nutrients.
+ */
+export function updateFoodCache(
+  profile: UserProfileData,
+  previous: FoodPortion | undefined,
+  saved: FoodPortion,
+  timestampIso: string,
+): CachedFoodItem[] {
+  const cache = profile.foodCache ?? [];
+  if (previous && hasSameFoodData(previous, saved)) return cache;
+  return upsertFoodCacheFromPortion(cache, saved, timestampIso);
 }
 
 /**
