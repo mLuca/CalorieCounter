@@ -1,4 +1,12 @@
-import type { NutrientKey, NutrientProfile, NutrientValues, WeightUnit } from '../types/models';
+import type {
+  CachedFoodItem,
+  FoodPortion,
+  NutrientKey,
+  NutrientProfile,
+  NutrientValues,
+  WeightUnit,
+} from '../types/models';
+import type { FoodLookupResult } from './foodFinder';
 import { NUTRIENT_KEYS, UNIT_GRAM_EQUIVALENTS, scaleNutrients } from './nutrition';
 
 /**
@@ -30,6 +38,48 @@ export interface NutrientForm {
 export interface DatabaseNutrients {
   per100g?: NutrientValues;
   perPortion?: NutrientValues;
+}
+
+/**
+ * The database product a food is linked to. Kept in one object, so unlinking a food always
+ * removes all of its database data together.
+ */
+export interface DatabaseLink {
+  barcode: string;
+  /** Name in the database, if known; `loadedName` stands in for it on older entries */
+  productName?: string;
+  loadedName?: string;
+  brand?: string;
+  servingSize?: string;
+  nutrients: DatabaseNutrients;
+}
+
+export function linkFromProduct(product: FoodLookupResult): DatabaseLink {
+  return {
+    barcode: product.barcode,
+    // Products without a name are returned with their barcode as name
+    productName: product.name === product.barcode ? undefined : product.name,
+    brand: product.brand,
+    servingSize: product.servingSize,
+    nutrients: { per100g: product.nutrientsPer100g, perPortion: product.nutrientsPerPortion },
+  };
+}
+
+export function linkFromFood(food: FoodPortion | CachedFoodItem): DatabaseLink | undefined {
+  if (!food.barcode) return undefined;
+  return {
+    barcode: food.barcode,
+    productName: food.dbName,
+    loadedName: food.name === food.barcode ? undefined : food.name,
+    brand: food.brand,
+    servingSize: food.servingSize,
+    nutrients: { per100g: food.dbNutrientsPer100g, perPortion: food.dbNutrientsPerPortion },
+  };
+}
+
+/** `portion` if the database knows its nutrients */
+export function getPreferredUnit(nutrients: DatabaseNutrients): WeightUnit {
+  return nutrients.perPortion ? 'portion' : '100g';
 }
 
 export interface NutrientSource {

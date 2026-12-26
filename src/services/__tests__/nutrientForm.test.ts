@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { NutrientProfile, WeightUnit } from '../../types/models';
+import type { FoodPortion, NutrientProfile, WeightUnit } from '../../types/models';
+import type { FoodLookupResult } from '../foodFinder';
 import {
   compareWithDatabase,
   editNutrient,
   getMissingNutrients,
+  getPreferredUnit,
+  linkFromFood,
+  linkFromProduct,
   loadDatabaseNutrients,
   loadNutrientForm,
   switchNutrientUnit,
@@ -182,5 +186,57 @@ describe('comparing with the database', () => {
     const database = { per100g: { calories: 50 } };
     const form = editNutrient(loadDatabaseNutrients(database, '100g'), 'carbs', '3', database);
     expect(compareWithDatabase(form, database)).toEqual({ custom: true, changed: false });
+  });
+});
+
+describe('link to a database product', () => {
+  const nutrients = { per100g: DATABASE.per100g, perPortion: DATABASE.perPortion };
+  const product: FoodLookupResult = {
+    barcode: '123',
+    name: 'Muesli',
+    brand: 'Brand',
+    servingSize: '45 g',
+    nutrientsPer100g: DATABASE.per100g!,
+    nutrientsPerPortion: DATABASE.perPortion,
+    source: 'openfoodfacts-de',
+  };
+  const food: FoodPortion = {
+    id: 'p',
+    name: 'My muesli',
+    unit: '100g',
+    amount: 45,
+    nutrientsPerUnit: PER_100G,
+    barcode: '123',
+    brand: 'Brand',
+    servingSize: '45 g',
+    dbName: 'Muesli',
+    dbNutrientsPer100g: DATABASE.per100g,
+    dbNutrientsPerPortion: DATABASE.perPortion,
+  };
+
+  it('is the same for a product and a food saved from it, apart from the own name', () => {
+    const link = {
+      barcode: '123',
+      productName: 'Muesli',
+      brand: 'Brand',
+      servingSize: '45 g',
+      nutrients,
+    };
+    expect(linkFromProduct(product)).toEqual(link);
+    expect(linkFromFood(food)).toEqual({ ...link, loadedName: 'My muesli' });
+  });
+
+  it('does not take a barcode for a name', () => {
+    expect(linkFromProduct({ ...product, name: '123' }).productName).toBeUndefined();
+    expect(linkFromFood({ ...food, name: '123' })?.loadedName).toBeUndefined();
+  });
+
+  it('does not exist for a food without a barcode', () => {
+    expect(linkFromFood({ ...food, barcode: undefined })).toBeUndefined();
+  });
+
+  it('prefers the portion if the database knows it', () => {
+    expect(getPreferredUnit(nutrients)).toBe('portion');
+    expect(getPreferredUnit({ per100g: DATABASE.per100g })).toBe('100g');
   });
 });

@@ -19,12 +19,15 @@ import {
   compareWithDatabase,
   editNutrient,
   getMissingNutrients,
+  getPreferredUnit,
+  linkFromFood,
+  linkFromProduct,
   loadDatabaseNutrients,
   loadNutrientForm,
   parseDecimalInput,
   switchNutrientUnit,
   toNutrientProfile,
-  type DatabaseNutrients,
+  type DatabaseLink,
   type NutrientForm,
 } from '../services/nutrientForm';
 import {
@@ -48,47 +51,6 @@ const NUTRIENT_LABELS: Record<NutrientKey, string> = {
   proteins: 'portion.proteinsLabel',
   fats: 'portion.fatsLabel',
 };
-
-/**
- * The database product a food is linked to. Kept in one object, so unlinking a food always
- * removes all of its database data together.
- */
-interface DatabaseLink {
-  barcode: string;
-  /** Name in the database, if known; `loadedName` stands in for it on older entries */
-  productName?: string;
-  loadedName?: string;
-  brand?: string;
-  servingSize?: string;
-  nutrients: DatabaseNutrients;
-}
-
-function linkFromProduct(product: FoodLookupResult): DatabaseLink {
-  return {
-    barcode: product.barcode,
-    // Products without a name are returned with their barcode as name
-    productName: product.name === product.barcode ? undefined : product.name,
-    brand: product.brand,
-    servingSize: product.servingSize,
-    nutrients: { per100g: product.nutrientsPer100g, perPortion: product.nutrientsPerPortion },
-  };
-}
-
-function linkFromFood(food: FoodPortion | CachedFoodItem): DatabaseLink | undefined {
-  if (!food.barcode) return undefined;
-  return {
-    barcode: food.barcode,
-    productName: food.dbName,
-    loadedName: food.name === food.barcode ? undefined : food.name,
-    brand: food.brand,
-    servingSize: food.servingSize,
-    nutrients: { per100g: food.dbNutrientsPer100g, perPortion: food.dbNutrientsPerPortion },
-  };
-}
-
-function getPreferredUnit(nutrients: DatabaseNutrients): WeightUnit {
-  return nutrients.perPortion ? 'portion' : '100g';
-}
 
 /**
  * Formats an Open Food Facts search result label as `<Name> (<Brand>)` when a brand exists.
