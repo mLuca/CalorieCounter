@@ -5,7 +5,7 @@ import type {
   OpenedBackup,
   RestoreChoice,
   SessionFlags,
-} from '../context/AppContext';
+} from '../context/appContextTypes';
 import {
   backupFileName,
   createBackup,
