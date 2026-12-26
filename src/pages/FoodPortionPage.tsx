@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Check, Loader2, PenLine, ScanBarcode, Search, Trash2, X } from 'lucide-react';
+import { Check, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FoodNameField } from '../components/FoodNameField';
 import { FoodSearchOverlay } from '../components/FoodSearchOverlay';
 import { PageShell } from '../components/PageShell';
 import { useApp, useHardwareBackButton } from '../context/AppContext';
 import { generateId } from '../services/crypto';
-import { searchCachedFoods } from '../services/foodCache';
 import type { FoodLookupResult } from '../services/foodFinder';
 import {
   compareWithDatabase,
@@ -131,7 +131,6 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   const [foodEdited, setFoodEdited] = useState(false);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [refreshingFromDb, setRefreshingFromDb] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
 
@@ -139,12 +138,8 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   // Identifies the current refresh of a cached food, so late results can be ignored
   const refreshRequestIdRef = useRef(0);
 
-  const nameFieldWrapperRef = useRef<HTMLDivElement | null>(null);
-
   const trimmedName = name.trim();
   const isNameEmpty = trimmedName.length === 0;
-  // When editing an existing food item and clearing its name, highlight error state visibly
-  const showExistingNameError = Boolean(existingPortion) && isNameEmpty;
   const isApplyDisabled = isNameEmpty || refreshingFromDb;
 
   // A renamed food with different nutrients is no longer the database product. This is derived
@@ -158,11 +153,6 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   // Barcode/DB items without database portion data disable `Portion` functionally & visibly
   const isPortionDisabled = Boolean(activeLink) && !activeLink?.nutrients.perPortion;
 
-  const suggestions = useMemo(
-    () => searchCachedFoods(cachedFoods, name),
-    [cachedFoods, name],
-  );
-
   // The result of a refresh still running when the page is left is ignored
   useEffect(
     () => () => {
@@ -170,21 +160,6 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
     },
     [],
   );
-
-  // Close autocomplete dropdown on outside click
-  useEffect(() => {
-    if (!suggestionsOpen) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        nameFieldWrapperRef.current &&
-        !nameFieldWrapperRef.current.contains(event.target as Node)
-      ) {
-        setSuggestionsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [suggestionsOpen]);
 
   const buildCurrentPortion = (): FoodPortion => ({
     id: resolvedPortionId,
@@ -269,6 +244,13 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
     playSound('click');
   };
 
+  const handleNameChange = (nextName: string) => {
+    cancelRefresh();
+    setRefreshNotice(null);
+    setFoodEdited(true);
+    setName(nextName);
+  };
+
   const handleNutrientChange = (key: NutrientKey, value: string) => {
     cancelRefresh();
     setFoodEdited(true);
@@ -276,7 +258,6 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
   };
 
   const handleOpenDatabaseSearch = () => {
-    setSuggestionsOpen(false);
     setRefreshNotice(null);
     setSearchOverlayOpen(true);
     playSound('click');
@@ -297,7 +278,6 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
    */
   const handleSelectCachedFood = async (item: CachedFoodItem) => {
     cancelRefresh();
-    setSuggestionsOpen(false);
     setRefreshNotice(null);
 
     const cachedLink = linkFromFood(item);
@@ -400,152 +380,21 @@ export function FoodPortionPage({ mode = 'meal' }: FoodPortionPageProps) {
       }
     >
       <div className="space-y-4">
-        {/* Name, database search button, substring autocomplete dropdown & barcode metadata */}
+        {/* Name with search, suggestions and database link, unit and amount */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div ref={nameFieldWrapperRef} className="relative">
-            <label
-              htmlFor="portion-name"
-              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-            >
-              {t('portion.nameLabel')}
-            </label>
-            <div className="mt-1.5 flex items-center gap-2">
-              <input
-                id="portion-name"
-                type="text"
-                autoComplete="off"
-                role="combobox"
-                aria-expanded={suggestionsOpen && suggestions.length > 0}
-                aria-autocomplete="list"
-                aria-controls="food-cache-suggestions"
-                aria-invalid={showExistingNameError}
-                value={name}
-                onFocus={() => {
-                  if (name.trim().length > 0) setSuggestionsOpen(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setSuggestionsOpen(false);
-                }}
-                onChange={(e) => {
-                  cancelRefresh();
-                  setRefreshNotice(null);
-                  setFoodEdited(true);
-                  setName(e.target.value);
-                  setSuggestionsOpen(e.target.value.trim().length > 0);
-                }}
-                placeholder={
-                  showExistingNameError
-                    ? t('portion.nameRequiredPlaceholder')
-                    : t('portion.namePlaceholder')
-                }
-                className={`min-w-0 flex-1 rounded-xl border bg-white px-3.5 py-2.5 text-sm outline-none focus:ring-2 dark:bg-slate-950 ${
-                  showExistingNameError
-                    ? 'border-rose-500 text-rose-600 placeholder:text-rose-500 focus:border-rose-500 focus:ring-rose-500/20 dark:border-rose-500 dark:text-rose-400 dark:placeholder:text-rose-400'
-                    : 'border-slate-300 text-slate-900 focus:border-emerald-500 focus:ring-emerald-500/20 dark:border-slate-700 dark:text-slate-100'
-                }`}
-              />
-
-              <button
-                type="button"
-                disabled={isNameEmpty || searchOverlayOpen}
-                onClick={handleOpenDatabaseSearch}
-                aria-label={t('portion.searchDatabase')}
-                title={t('portion.searchDatabase')}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
-              >
-                <Search className="h-5 w-5" />
-              </button>
-            </div>
-
-            {suggestionsOpen && suggestions.length > 0 && (
-              <ul
-                id="food-cache-suggestions"
-                role="listbox"
-                className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
-              >
-                {suggestions.map((item) => (
-                  <li key={item.key} role="option" aria-selected={false}>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void handleSelectCachedFood(item)}
-                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm transition hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-slate-900 dark:text-slate-100">
-                          {item.name}
-                        </p>
-                        <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                          {item.source === 'barcode' ? (
-                            <ScanBarcode className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          ) : (
-                            <PenLine className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          )}
-                          <span className="truncate">
-                            {item.brand
-                              ? item.brand
-                              : item.source === 'barcode'
-                                ? t('portion.cachedSourceBarcode')
-                                : t('portion.cachedSourceManual')}
-                          </span>
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-                        {item.missingNutrients?.includes('calories')
-                          ? '–'
-                          : Math.round(item.nutrientsPerUnit.calories)}{' '}
-                        {t('common.kcal')} /{' '}
-                        {t(`portion.units.${item.unit}`)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {refreshingFromDb && (
-            <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>{t('portion.refreshingNutrients')}</span>
-            </div>
-          )}
-
-          {refreshNotice && (
-            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{refreshNotice}</p>
-          )}
-
-          {activeLink && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-              <span
-                data-testid="database-link"
-                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 pl-2.5 dark:border-slate-700 dark:bg-slate-800"
-              >
-                <ScanBarcode className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="min-w-0 truncate py-1.5">
-                  {t('portion.barcodeBadge', { barcode: activeLink.barcode })}
-                  {activeLink.brand && ` · ${activeLink.brand}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleUnlink}
-                  aria-label={t('portion.unlinkProduct')}
-                  title={t('portion.unlinkProduct')}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-r-lg text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </span>
-              {activeLink.servingSize && !isPortionDisabled && (
-                <span
-                  data-testid="serving-size-badge"
-                  className="rounded-md bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                >
-                  {t('portion.servingSizeBadge', { size: activeLink.servingSize })}
-                </span>
-              )}
-            </div>
-          )}
+          <FoodNameField
+            name={name}
+            required={Boolean(existingPortion)}
+            cachedFoods={cachedFoods}
+            refreshing={refreshingFromDb}
+            notice={refreshNotice}
+            link={activeLink}
+            searchDisabled={searchOverlayOpen}
+            onNameChange={handleNameChange}
+            onSelectCachedFood={(item) => void handleSelectCachedFood(item)}
+            onSearch={handleOpenDatabaseSearch}
+            onUnlink={handleUnlink}
+          />
 
           {/* Unit selector (100g / cup / tbsp / portion; Portion disabled when barcode lacks portion info) */}
           <div className="mt-4">
