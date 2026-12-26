@@ -50,6 +50,9 @@ export function FoodSearchOverlay({
   onClose,
 }: FoodSearchOverlayProps) {
   const { t } = useTranslation();
+  // The name on the page can still change while the overlay is open, for example when a refresh
+  // of a cached food finishes. The results and the title belong to the text at the start.
+  const [searchedQuery] = useState(query);
   const [loading, setLoading] = useState(true);
   const [selectingBarcode, setSelectingBarcode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +82,7 @@ export function FoodSearchOverlay({
   const search = async () => {
     const requestId = ++requestIdRef.current;
     try {
-      const found = await searchFoods(query);
+      const found = await searchFoods(searchedQuery);
       if (requestIdRef.current !== requestId) return;
       setResults(found);
     } catch (err) {
@@ -91,8 +94,7 @@ export function FoodSearchOverlay({
     }
   };
 
-  // Only opening the overlay starts a search. The name behind it can still change when a
-  // refresh of a cached food finishes, which must not replace the results.
+  // Only opening the overlay starts a search, not a later render
   const searchRef = useLatestRef(search);
   useEffect(() => {
     void searchRef.current();
@@ -168,7 +170,7 @@ export function FoodSearchOverlay({
               {t('portion.searchResultsTitle')}
             </h2>
             <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-              „{query}“
+              „{searchedQuery}“
             </p>
           </div>
           <button

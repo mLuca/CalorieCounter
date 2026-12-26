@@ -36,7 +36,7 @@ const pick = async () => {
 };
 
 describe('FoodSearchOverlay', () => {
-  it('searches once for the text it was opened with', async () => {
+  it('searches once for the text it was opened with, and keeps showing it', async () => {
     const searchFoods = vi.fn(async (_query: string) => [preview]);
     const { props, overlay } = setUp({ searchFoods });
     const view = render(overlay);
@@ -49,6 +49,7 @@ describe('FoodSearchOverlay', () => {
     expect(await row()).toBeInTheDocument();
     expect(searchFoods.mock.calls).toEqual([['jam']]);
     expect(searchAgain).not.toHaveBeenCalled();
+    expect(screen.getByText('„jam“')).toBeInTheDocument();
   });
 
   it('shows results in strict mode, where React starts every effect twice', async () => {
