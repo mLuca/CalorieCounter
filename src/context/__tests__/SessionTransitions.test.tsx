@@ -220,6 +220,11 @@ describe('closing a session', () => {
       autoPrompt: false,
     });
     expect(page.app().lastUsername).toBe('Ben');
+
+    // The next session is not outdated anymore, so the dialog must not come back
+    await page.call(() => page.app().login('Anna', 'changed-1234'));
+    expect(page.flags().user).toBe('Anna');
+    expect(screen.queryByRole('button', { name: 'Zur Anmeldung' })).not.toBeInTheDocument();
   });
 
   it('forgets everything about a deleted profile', async () => {
