@@ -4,20 +4,17 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import i18n from '../i18n';
-import {
-  DEFAULT_PREFERENCES,
-  type CachedFoodItem,
-  type FavoriteMeal,
-  type FoodPortion,
-  type Language,
-  type Meal,
-  type ThemeMode,
-  type UserPreferences,
-  type UserProfileData,
+import type {
+  CachedFoodItem,
+  FavoriteMeal,
+  FoodPortion,
+  Language,
+  Meal,
+  UserPreferences,
+  UserProfileData,
 } from '../types/models';
 import { InvalidCredentialsError, normalizeUsername } from '../services/crypto';
 import type { BiometricEnrollResult } from '../services/biometricService';
@@ -34,6 +31,8 @@ import { ExitBackToast } from '../components/ExitBackToast';
 import { SaveErrorBanner } from '../components/SaveErrorBanner';
 import { StaleSessionDialog } from '../components/StaleSessionDialog';
 import { UnsavedChangesDialog, type LeaveReason } from '../components/UnsavedChangesDialog';
+import { useAndroidBackNavigation } from '../hooks/useAndroidBackNavigation';
+import { useAppearanceSync } from '../hooks/useAppearanceSync';
 import { useAppServices, type AppServiceOverrides } from '../hooks/useAppServices';
 import { useAutoLock } from '../hooks/useAutoLock';
 import { useLatestRef } from '../hooks/useLatestRef';
@@ -183,21 +182,6 @@ export interface AppProviderProps extends AppServiceOverrides {
   searchFoodsOverride?: (query: string) => Promise<FoodLookupResult[]>;
 }
 
-/**
- * Applies the selected theme (`light`, `dark`, or `system`) to `document.documentElement`.
- */
-function applyThemeToDocument(theme: ThemeMode): void {
-  if (typeof document === 'undefined') return;
-  const root = document.documentElement;
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-
-  const isDark = theme === 'dark' || (theme === 'system' && prefersDark);
-  root.classList.toggle('dark', isDark);
-}
-
 export function AppProvider({
   children,
   exitConfirmWindowMs = 2000,
@@ -222,9 +206,6 @@ export function AppProvider({
   const [session, setSession] = useState<UnlockedSession | null>(null);
   const [profileCount, setProfileCount] = useState(0);
   const [isInitializing, setIsInitializing] = useState(true);
-  const [preAuthLanguage, setPreAuthLanguageState] = useState<Language>(
-    () => devicePrefs.getLastLanguage() ?? DEFAULT_PREFERENCES.language,
-  );
   const [lastUsername, setLastUsername] = useState<string | null>(() =>
     devicePrefs.getLastUsername(),
   );
@@ -233,19 +214,12 @@ export function AppProvider({
   const [pendingBiometricSetup, setPendingBiometricSetup] =
     useState<BiometricSetupReason | null>(null);
   const [shouldAutoPromptBiometric, setShouldAutoPromptBiometric] = useState(true);
-  const [exitToastVisible, setExitToastVisible] = useState(false);
-  const [exitToastFading, setExitToastFading] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [sessionStale, setSessionStale] = useState(false);
   const [leavePrompt, setLeavePrompt] = useState<{
     reason: LeaveReason;
     resolve: (canLeave: boolean) => void;
   } | null>(null);
-
-  const backHandlersRef = useRef<Array<React.MutableRefObject<() => void>>>([]);
-  const lastRootBackAtRef = useRef<number>(0);
-  const exitToastFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const exitToastHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const today = useToday(appNavigationService, todayOverride);
 
@@ -406,54 +380,12 @@ export function AppProvider({
     };
   }, [isAndroidApp, tabSync, saveQueue]);
 
-  // Synchronize i18next language with active user's preference or pre-auth language selector
-  const activeLanguage = session?.profile.preferences.language ?? preAuthLanguage;
-  useEffect(() => {
-    if (i18n.language !== activeLanguage) {
-      void i18n.changeLanguage(activeLanguage);
-    }
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = activeLanguage;
-    }
-  }, [activeLanguage]);
-
-  // Remember the profile's language on this device, so the sign-in screen keeps using it
-  const profileLanguage = session?.profile.preferences.language;
-  useEffect(() => {
-    if (!profileLanguage) return;
-    setPreAuthLanguageState(profileLanguage);
-    devicePrefs.setLastLanguage(profileLanguage);
-  }, [profileLanguage, devicePrefs]);
-
-  // Synchronize light/dark/system theme and react to OS color-scheme changes in system mode
-  const activeTheme = session?.profile.preferences.theme ?? 'system';
-  useEffect(() => {
-    applyThemeToDocument(activeTheme);
-    if (
-      activeTheme !== 'system' ||
-      typeof window === 'undefined' ||
-      typeof window.matchMedia !== 'function'
-    ) {
-      return;
-    }
-
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => applyThemeToDocument('system');
-    mediaQuery.addEventListener('change', handler);
-    return () => mediaQuery.removeEventListener('change', handler);
-  }, [activeTheme]);
-
-  useEffect(() => {
-    void systemBarsService.setTheme(activeTheme);
-  }, [systemBarsService, activeTheme]);
-
-  const setPreAuthLanguage = useCallback(
-    (lang: Language) => {
-      setPreAuthLanguageState(lang);
-      devicePrefs.setLastLanguage(lang);
-    },
-    [devicePrefs],
-  );
+  const { preAuthLanguage, setPreAuthLanguage } = useAppearanceSync({
+    profileLanguage: session?.profile.preferences.language,
+    profileTheme: session?.profile.preferences.theme,
+    devicePrefs,
+    systemBarsService,
+  });
 
   const playSound = useCallback((effect: SoundEffectType) => {
     const enabled = saveQueue.session?.profile.preferences.soundEnabled ?? true;
@@ -952,96 +884,11 @@ export function AppProvider({
     [session?.profile.foodCache],
   );
 
-  const registerBackHandler = useCallback(
-    (handlerRef: React.MutableRefObject<() => void>) => {
-      backHandlersRef.current.push(handlerRef);
-      return () => {
-        const idx = backHandlersRef.current.indexOf(handlerRef);
-        if (idx >= 0) {
-          backHandlersRef.current.splice(idx, 1);
-        }
-      };
-    },
-    [],
-  );
-
-  const clearExitToastTimers = useCallback(() => {
-    if (exitToastFadeTimerRef.current !== null) {
-      clearTimeout(exitToastFadeTimerRef.current);
-      exitToastFadeTimerRef.current = null;
-    }
-    if (exitToastHideTimerRef.current !== null) {
-      clearTimeout(exitToastHideTimerRef.current);
-      exitToastHideTimerRef.current = null;
-    }
-  }, []);
-
-  /**
-   * Central Android hardware Back button / gesture dispatcher:
-   * 1. Delegates to the topmost active modal or child view handler (LIFO stack).
-   * 2. On the logged-in root view (`daily-tracking-page`), requires two Back presses
-   *    within `exitConfirmWindowMs` (2 seconds), showing a fading toast on the first press.
-   * 3. On the logged-out root view (`Login/UserSelection`), closes the app directly.
-   */
-  useEffect(() => {
-    if (!appNavigationService.isAndroidApp()) return;
-
-    let cancelled = false;
-    let unsubscribe: (() => void) | null = null;
-
-    void appNavigationService
-      .addBackButtonListener(() => {
-        const stack = backHandlersRef.current;
-        if (stack.length > 0) {
-          stack[stack.length - 1].current();
-          return;
-        }
-
-        if (saveQueue.session !== null) {
-          const now = Date.now();
-          if (lastRootBackAtRef.current > 0 && now - lastRootBackAtRef.current <= exitConfirmWindowMs) {
-            clearExitToastTimers();
-            lastRootBackAtRef.current = 0;
-            setExitToastVisible(false);
-            setExitToastFading(false);
-            void appNavigationService.exitApp();
-            return;
-          }
-
-          clearExitToastTimers();
-          lastRootBackAtRef.current = now;
-          setExitToastVisible(true);
-          setExitToastFading(false);
-
-          const fadeDelay = Math.max(0, exitConfirmWindowMs - 300);
-          exitToastFadeTimerRef.current = setTimeout(() => {
-            setExitToastFading(true);
-          }, fadeDelay);
-
-          exitToastHideTimerRef.current = setTimeout(() => {
-            lastRootBackAtRef.current = 0;
-            setExitToastVisible(false);
-            setExitToastFading(false);
-          }, exitConfirmWindowMs);
-          return;
-        }
-
-        void appNavigationService.exitApp();
-      })
-      .then((unsub) => {
-        if (cancelled) {
-          unsub();
-        } else {
-          unsubscribe = unsub;
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      clearExitToastTimers();
-      if (unsubscribe) unsubscribe();
-    };
-  }, [appNavigationService, exitConfirmWindowMs, clearExitToastTimers, saveQueue]);
+  const { registerBackHandler, exitToastVisible, exitToastFading } = useAndroidBackNavigation({
+    appNavigationService,
+    saveQueue,
+    exitConfirmWindowMs,
+  });
 
   const value = useMemo<AppContextValue>(
     () => ({
